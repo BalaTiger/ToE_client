@@ -40,9 +40,9 @@ export function collectPublicRuleEvents(before, after, { includeSummaries = true
     if (entry.sourceLinkId !== undefined) event = { ...event, sourceLinkId: entry.sourceLinkId };
     entry.event = event;
     entry.slot = beforePositions.length ? beforeIndex : afterPositions.length ? afterIndex
-      : entry.hasExplicitStatBoundary || entry.presentationOrder === 'beforeStats' ? 0 : stats.length;
+      : entry.hasExplicitStatBoundary || entry.presentationOrder === 'beforeStats' ? 0 : null;
   }
-  orderPresentationEntries(entries).forEach(entry => cues[entry.slot].push(entry.event));
+  orderPresentationEntries(entries, stats.length).forEach(entry => cues[entry.slot].push(entry.event));
   const deathSettlements = new Set(publicEntries.map(entry => entry.sourceDefeatStatId).filter(Boolean));
   const handled = new Set(publicEntries.filter(entry => entry.event.type === 'tsgSlimePopped'
     && ['fromHp', 'hp', 'fromSan', 'san'].every(key => Number.isFinite(entry.event[key])))

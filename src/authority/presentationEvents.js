@@ -1,6 +1,6 @@
 import { createQueueAnimationTransaction } from '../game/animationTransaction';
 import { statEventsToAnimQueue, validateStatAnimationContinuity } from '../game/statEvents';
-import { createVisualLogEntries } from '../game/visualEventLogs';
+import { consumeVisualLogEntries, createVisualLogEntries } from '../game/visualEventLogs';
 import { buildEarthquakeAnimStep } from '../game/visualEvents';
 
 const STAT_KINDS = new Set(['HP_LOSS', 'HP_GAIN', 'SAN_LOSS', 'SAN_GAIN', 'HP_SAN_LOSS', 'HP_SAN_GAIN', 'PLAYER_DEFEATED']);
@@ -539,6 +539,21 @@ export function createAuthorityAnimationTransaction(events, model, previousState
   if (continuityIssues.length) throw new TypeError('Discontinuous public HP/SAN event sequence');
   return createQueueAnimationTransaction({ queue, nextState: model.gs, eventIds,
     preserveQueueOrder: true, context: 'authority:public-events' });
+}
+
+// A resume deliberately skips playback of the baseline. Read its projected
+// messages only when opening the result log, without consuming live queue IDs.
+export function getAuthoritySettlementLog(events, model, visible = []) {
+  if (!events?.length || visible.length >= events.length) return visible;
+  try {
+    const { queue } = createAuthorityAnimationTransaction(events, model);
+    const history = consumeVisualLogEntries(queue.flatMap(step => step.logEntries), new Set());
+    // The rolling protocol window can be shorter than the played log.
+    return history.length > visible.length ? history : visible;
+  } catch {
+    // A partial or incompatible saved event must not break the result screen.
+    return visible;
+  }
 }
 
 function visibilitySignature(view) {

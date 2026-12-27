@@ -107,6 +107,21 @@ test('actual APO target shift uses resolved target and roll, before immediate SA
   assert.deepEqual(types(before, after), ['apophisTarget', 'SAN_LOSS']);
 });
 
+test('APO target cost survives a SHU selection and precedes the resumed turn draw', () => {
+  const before = { ...state(), phase: 'SHU_SELECT_TARGET',
+    apophisNight: { active: true, threshold: 2, count: 0, limit: 12 },
+    abilityData: { _turnOwner: 0, fromTsathogguaSlime: true, continueTurnStartDraw: true,
+      shuOffspringCount: 1, shuChooserIdx: 0 } };
+  Object.assign(before.players[0], { godName: 'SHU', godLevel: 1, san: 10 });
+  before.deck.unshift({ id: 'god', isGod: true, godKey: 'CTH', name: '拉莱耶之主' });
+  const after = resolve(() => advanceAutomaticRules(
+    migratedActions['shu.selectTarget'].apply(structuredClone(before), 0, { targetSeat: 1 })), () => 0);
+  const events = collectPublicRuleEvents(before, after, { includeSummaries: false });
+  assert.deepEqual(events.map(event => event.kind || event.type),
+    ['apophisTarget', 'SAN_LOSS', 'blackGoat', 'cardRevealed', 'SAN_LOSS']);
+  assert.equal(events[1].san, events[4].fromSan);
+});
+
 test('APO no-shift dice precede following action HP even though the roll itself owns no stats', () => {
   const before = { ...state(), apophisNight: { active: true, threshold: 2, count: 0, limit: 12 } };
   const after = resolve(() => {
@@ -161,6 +176,27 @@ test('TSG end-turn grant carries actual public token receipts before next turn',
   assert.equal(grant.kind, 'tsathogguaSlime');
   assert.deepEqual(grant.cards.map(card => card.id), after.players[0].hand.map(card => card.id));
   assert.ok(types(before, after).indexOf('tsathogguaSlime') < types(before, after).indexOf('turnStarted'));
+});
+
+test('TSG grant precedes the next draw and its SAN loss even without earlier stat changes', () => {
+  const before = state();
+  Object.assign(before.players[0], { godName: 'TSG', godLevel: 1 });
+  before.deck.unshift({ id: 'god', isGod: true, godKey: 'APO', name: '阿波菲斯' });
+  const after = resolve(() => advanceAutomaticRules(beginAuthorityEndTurn(before)));
+  assert.deepEqual(types(before, after).slice(0, 4), ['tsathogguaSlime', 'turnStarted', 'cardRevealed', 'SAN_LOSS']);
+});
+
+test('a fatal turn opening settles before skipped rest turns and the next living turn', () => {
+  const before = state();
+  Object.assign(before.players[1], { hp: 1, poisonStacks: 2, hand: [optional()] });
+  before.players[0].isResting = before.players[2].isResting = true;
+  before.deck.shift();
+  const after = resolve(() => advanceAutomaticRules(beginAuthorityEndTurn(before)));
+  const events = collectPublicRuleEvents(before, after, { includeSummaries: false });
+  assert.deepEqual(events.map(event => [event.kind || event.type, event.seat]), [
+    ['turnStarted', 1], ['HP_LOSS', 1], ['PLAYER_DEFEATED', 1], ['deathCardsRemoved', 1],
+    ['playerRestChanged', 2], ['playerRestChanged', 0], ['turnStarted', 2], ['cardRevealed', 2],
+  ]);
 });
 
 test('TSG continuation consumes exactly the public token, then reveals its extra draw', () => {

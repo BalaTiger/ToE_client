@@ -45,6 +45,7 @@ export function BattleLogPanel({
   visibleLog,
   players,
   isMultiplayer,
+  isSpectating,
   expansionKey,
   isMobile,
   middleRowHeight,
@@ -54,7 +55,7 @@ export function BattleLogPanel({
 }) {
   const reliefConfig = getReliefDisplayConfig(expansionKey);
   const allLogLines = Array.isArray(visibleLog) ? visibleLog : [];
-  const myName = players?.[0]?.name;
+  const myName = isSpectating ? undefined : players?.[0]?.name;
   // Normalize before truncating so the current turn owner is still known when
   // a long turn pushes its heading outside the last 50 visible entries.
   const allNormalizedLines = normalizeLogForViewer(allLogLines, { isMultiplayer, myName, playerNames: players?.map(player => player.name) });

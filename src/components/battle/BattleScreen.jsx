@@ -387,6 +387,7 @@ export function BattleScreen(props) {
             visibleLog={visibleLog}
             players={gs.players}
             isMultiplayer={!!gs._isMP}
+            isSpectating={isSpectating}
             expansionKey={gs.expansionKey}
             isMobile={false}
             middleRowHeight={centralHeight}

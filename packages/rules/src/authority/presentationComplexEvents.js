@@ -48,6 +48,9 @@ export function collectSafeComplexPresentationEvents(before, after) {
     const prior = Number.isFinite(watermark) ? stats.filter(stat => Number.isFinite(stat.seq) && stat.seq <= watermark).map(stat => stat.id) : [];
     const later = Number.isFinite(watermark) ? stats.filter(stat => Number.isFinite(stat.seq) && stat.seq > watermark).map(stat => stat.id) : [];
     const base = { event, sourceEventId: visual.id, statEventIds: owned,
+      // An explicit empty list places an end-turn cue before the first stat
+      // of this command, even when that stat belongs to the following turn.
+      hasExplicitStatBoundary: Object.hasOwn(visual, 'presentationAfterStatIds'),
       afterStatIds: Object.hasOwn(visual, 'presentationAfterStatIds')
         ? fresh(list(visual.presentationAfterStatIds)) : first < 0 ? [] : stats.slice(0, first).map(stat => stat.id),
       beforeStatIds: fresh([...owned, ...list(visual.presentationBeforeStatIds)]),

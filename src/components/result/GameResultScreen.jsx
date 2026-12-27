@@ -4,7 +4,7 @@ import { buildPublicUrl } from '../../utils/url';
 
 const roleArt = { '寻宝者': 'tr', '追猎者': 'hu', '邪祀者': 'cu' };
 
-export function GameResultScreen({ players, gameOver, iWon, isMultiplayer, onReturnRoom, onRestart, onHome, onShowLog, onClickCapture, children }) {
+export function GameResultScreen({ players, gameOver, iWon, isMultiplayer, isSpectating, onReturnRoom, onRestart, onHome, onShowLog, onClickCapture, children }) {
   const [returnPending, setReturnPending] = useState(false);
   const { winner, winnerIdx, winnerIdx2, reason } = gameOver;
   const isLose = winner === 'LOSE' || winner === 'LOSE_ALL';
@@ -27,10 +27,10 @@ export function GameResultScreen({ players, gameOver, iWon, isMultiplayer, onRet
         })}
       </section>
       <div className="toe-actions">
-        {isMultiplayer ? <button className="toe-button toe-button-primary" disabled={returnPending} onClick={()=>{
+        {isMultiplayer && !isSpectating ? <button className="toe-button toe-button-primary" disabled={returnPending} onClick={()=>{
           if(onReturnRoom()===false)setReturnPending(true);
         }}>{returnPending?'确认结算中…':'返回房间'}</button> : <>
-          <button className="toe-button toe-button-primary" onClick={onRestart} disabled={!onRestart}>再次降临</button>
+          {!isSpectating && <button className="toe-button toe-button-primary" onClick={onRestart} disabled={!onRestart}>再次降临</button>}
           <button className="toe-button" onClick={onHome}>返回主页</button>
         </>}
         <button className="toe-button" onClick={onShowLog}>查看完整日志</button>

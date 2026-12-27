@@ -56,6 +56,11 @@
   .toe-start-primary:enabled:is(:hover, :focus-visible, :active) { transform: none; }
 }
 .toe-start-action-seal { width: 77px; height: 132px; object-fit: contain; justify-self: center; filter: brightness(1.45) sepia(.25) drop-shadow(0 2px 10px #0006); }
+.toe-start-screen .toe-start-resume, .toe-start-screen .toe-start-tutorial {
+  position: fixed; top: 14px; z-index: 120; padding: 8px 18px; transform: scale(var(--toe-start-control-scale));
+}
+.toe-start-resume { left: 14px; transform-origin: left top; }
+.toe-start-tutorial { right: 14px; transform-origin: right top; }
 .toe-start-footer { position: fixed; left: 14px; right: 14px; bottom: 14px; z-index: 120; height: calc(57.37px * var(--toe-start-control-scale)); pointer-events: none; }
 .toe-start-footer .toe-start-secondary { box-sizing: border-box; position: absolute; left: 0; bottom: 0; transform: scale(var(--toe-start-control-scale)); transform-origin: left bottom; pointer-events: auto; }
 .toe-start-footer .toe-start-secondary:last-child { left: auto; right: 0; transform-origin: right bottom; }

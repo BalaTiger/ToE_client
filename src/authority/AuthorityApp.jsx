@@ -97,7 +97,8 @@ export default function AuthorityApp() {
     });
     socket.on('room', next => {
       if (lobbyRef.current !== socket) return;
-      const freshStart = latestRoom?.phase === 'waiting' && next?.phase === 'playing' && latestRoom.code === next.code && Number.isInteger(next.viewerSeat);
+      const freshStart = latestRoom?.phase === 'waiting' && next?.phase === 'playing' && latestRoom.code === next.code
+        && Number.isInteger(next.viewerSeat) && next.viewerSeat >= 0;
       latestRoom = next;
       setRoom(next); setOffline(false); setRoleSelection(null);
       if (!next || next.returned || next.phase === 'waiting') {
@@ -211,7 +212,8 @@ export default function AuthorityApp() {
         onCreateRoom={payload => { changeName(payload.name); return lobbyAction('createRoom', payload); }}
         onJoinRoom={payload => { changeName(payload.name); return lobbyAction('joinRoom', payload); }}
         onReady={ready => lobbyAction('ready', { ready })} onStart={() => lobbyAction('startGame', {})} onLeave={exit}
-        onOffline={startOffline} onListRooms={async () => (await lobbyAction('listRooms', {})).rooms}
+        onOffline={startOffline} onTutorial={!room && !roleSelection && !tutorialPrompt ? () => setTutorialPrompt(true) : undefined}
+        onListRooms={async () => (await lobbyAction('listRooms', {})).rooms}
         onSetPrivacy={isPrivate => lobbyAction('setPrivacy', { isPrivate })} onSpectate={code => lobbyAction('spectate', { code })}
         error={error} busy={busy} onDismissError={() => setError(null)} preferences={preferences} audio={audio} onUiSfxCapture={handleUiSfxCapture} />}
     {roleSelection && <div onClickCapture={handleUiSfxCapture}><RoleSelectionDialog
@@ -220,8 +222,6 @@ export default function AuthorityApp() {
     {tutorialPrompt && <div onClickCapture={handleUiSfxCapture}><TutorialOverlay show step={1}
       onComplete={skipTutorial} onStart={() => enterTutorial(false)}
       onResume={(() => { try { return window.localStorage.getItem(TUTORIAL_SAVE_KEY) ? () => enterTutorial(true) : undefined; } catch { return undefined; } })()} /></div>}
-    {!session && !room && !roleSelection && !tutorialPrompt && <button className="toe-button" style={{ position: 'fixed', right: 16, bottom: 12, zIndex: 30 }}
-      onClick={() => setTutorialPrompt(true)}>新手教学</button>}
     {session && error && <div className="toe-dialog" role="alert" style={{ position: 'fixed', top: 16, left: '50%', transform: 'translateX(-50%)',
       zIndex: 10000, maxWidth: 'calc(100vw - 32px)', padding: 16 }}>
       <span>{error}</span><button className="toe-button" onClick={() => setError(null)}>关闭提示</button>

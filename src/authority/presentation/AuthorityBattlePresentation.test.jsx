@@ -74,6 +74,42 @@ describe('authority on original coastal presentation', () => {
     expect(playback.mapProps.autoConfirmMs).toBe(3000);
     expect(render(current)).not.toContain('data-terminal-map');
   });
+  it('waits for a manual treasure declaration in the tutorial', () => {
+    const current = view({ gameOver: { winner: '寻宝者', winnerIdx: 1 }, decision: { actions: [] },
+      tutorial: { chapter: 'treasure', step: 'treasureGiveCard', waiting: true },
+      treasureWinners: [{ seat: 1, cards: [{ id: 'map', name: '藏宝牌' }] }] });
+    expect(render(current, true)).toContain('data-terminal-map="0"');
+    expect(playback.mapProps.autoConfirmMs).toBeNull();
+  });
+  it('offers only the scripted skill during a tutorial action', () => {
+    const current = view({ tutorial: { chapter: 'treasure', step: 'treasureUseSkill' },
+      decision: { actions: [{ type: 'skill.begin', role: '寻宝者' }] } });
+    const markup = render(current);
+    expect(markup).toContain('class="toe-turn-label">掉包');
+    expect(markup).not.toContain('class="toe-turn-label">休息');
+    expect(markup).not.toContain('结束回合');
+  });
+  it.each([
+    [{ winner: '寻宝者', winnerIdx: 0 }, '寻宝者', false, '隐藏对手获胜'],
+    [{ winner: '寻宝者', winnerIdx: 0, winnerIdx2: 1 }, '寻宝者', false, '胜利归你'],
+    [{ winner: '寻宝者', winnerIdx: 1 }, '追猎者', false, '胜利归你'],
+    [{ winner: '追猎者' }, '追猎者', true, '胜利归你'],
+    [{ winner: '邪祀者' }, '寻宝者', false, '邪祀者获胜'],
+  ])('uses winning seats for treasure and team membership for factions: %j', (gameOver, role, isDead, title) => {
+    const current = view({ gameOver, decision: { actions: [] } });
+    Object.assign(current.players[1], { role, isDead });
+    const markup = render(current);
+    expect(markup).toContain(`>${title}</h1>`);
+    expect(markup).toContain('返回房间');
+  });
+  it('offers spectators only home and log actions at settlement', () => {
+    const markup = render(view({ viewerSeat: null, gameOver: { winner: '寻宝者', winnerIdx: 0 }, decision: { actions: [] } }));
+    expect(markup).toContain('隐藏对手获胜');
+    expect(markup).toContain('返回主页');
+    expect(markup).toContain('查看完整日志');
+    expect(markup).not.toContain('再次降临');
+    expect(markup).not.toContain('返回房间');
+  });
   it('renders the original resurrection scene for fresh all-player loss caused by god awakening', () => {
     expect(render(view({ gameOver: { winner: 'LOSE_ALL', reason: '邪神苏醒' }, decision: { actions: [] } }), true)).toContain('data-terminal-god');
   });
@@ -120,6 +156,25 @@ describe('authority on original coastal presentation', () => {
     expect(markup).toContain('background-size:cover, cover');
     expect(markup).toContain('background-repeat:no-repeat, no-repeat');
     expect(markup).toContain('--toe-battle-bg-image:');
+  });
+  it.each([
+    ['ACTION', 'turn.end', '回合'],
+    ['HUNT_WAIT_REVEAL', 'hunt.reveal', '亮牌'],
+    ['DISCARD_PHASE', 'turn.discard', '弃牌'],
+    ['HUNT_CONFIRM', 'hunt.attack', '选择'],
+  ])('shows exactly one decision timer for %s', (phase, type, label) => {
+    playback.override = { serverNow: 1000 };
+    const markup = render(view({ phase, decision: { deadline: 21000, actions: [{ type, cardIndices: [0] }] } }));
+    expect(markup.match(/class="toe-phase-timer"/g)).toHaveLength(1);
+    expect(markup).toContain(`${label}剩余 20 秒`);
+  });
+  it('keeps seat zero in third person for spectators only', () => {
+    playback.override = { visibleLog: ['船长对 船员 【追捕】'] };
+    const players = view().players;
+    players[0].name = '船长';
+    players[1].name = '船员';
+    expect(render(view({ players, viewerSeat: null, decision: { actions: [] } }))).toContain('船长对 船员 【追捕】');
+    expect(render(view({ players, viewerSeat: 0 }))).toContain('你对 船员 【追捕】');
   });
   it('offers blind swap inside the opponent hand without a replacement dialog', () => {
     const current = view({ phase: 'SWAP_STEAL_CARD', swapTargetSeat: 0,

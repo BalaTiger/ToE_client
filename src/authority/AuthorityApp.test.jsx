@@ -131,6 +131,13 @@ async function onlineMatch() {
 }
 
 describe('authority root controller', () => {
+  it('opens the tutorial from the home control even after completion', () => {
+    lobby().onTutorial();
+    expect(lobby().onTutorial).toBeUndefined();
+    find(app.render(), TutorialOverlay).props.onStart();
+    expect(battle().session.isTutorial).toBe(true);
+    expect(mocks.offline).toHaveLength(0);
+  });
   it('offers the original tutorial on first entry, permits skipping, and preserves the first-battle preference', () => {
     window.localStorage.removeItem(TUTORIAL_DONE_KEY);
     lobby().onOffline({});
@@ -235,6 +242,13 @@ describe('authority root controller', () => {
     transport.sockets[0].notify('room', { code: 'ABC123', phase: 'waiting', viewerSeat: 0 });
     transport.sockets[0].notify('room', { code: 'ABC123', phase: 'playing', viewerSeat: 0, matchId: 'fresh' });
     expect(mocks.remote[0].options.freshStart).toBe(true);
+  });
+  it('restores the spectator baseline when a watched room starts another match', async () => {
+    await lobby().onSpectate('ABC123');
+    transport.sockets[0].notify('room', { code: 'ABC123', phase: 'waiting', viewerSeat: -1 });
+    expect(lobby().onTutorial).toBeUndefined();
+    transport.sockets[0].notify('room', { code: 'ABC123', phase: 'playing', viewerSeat: -1, matchId: 'rematch' });
+    expect(mocks.remote[0].options.freshStart).toBe(false);
   });
   it('keeps uncertain commands on the same remote session and retries the pending command', async () => {
     const remote = await onlineMatch(); battle().report(new Error('ack_uncertain'));

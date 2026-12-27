@@ -127,6 +127,20 @@ test('explicit cue edges order same-stat-slot facts and reject contradictory pro
     { sourceEventId: 'b', slot: 0, beforeEventIds: ['a'] }]), /Cyclic/);
 });
 
+test('unanchored effects follow the earliest dependent cue boundary through multiple edges', () => {
+  const entries = [
+    { sourceEventId: 'standalone', slot: null },
+    { sourceEventId: 'reveal', slot: null, beforeEventIds: ['discard'] },
+    { sourceEventId: 'discard', slot: null },
+    { sourceEventId: 'draw', slot: 1, afterEventIds: ['discard'] },
+    { sourceEventId: 'next', slot: 2, afterEventIds: ['discard'] },
+  ];
+  orderPresentationEntries(entries, 3);
+  assert.deepEqual(entries.map(entry => entry.slot), [3, 1, 1, 1, 2]);
+  assert.throws(() => orderPresentationEntries([{ sourceEventId: 'a', slot: null, beforeEventIds: ['b'] },
+    { sourceEventId: 'b', slot: null, beforeEventIds: ['a'] }]), /Cyclic/);
+});
+
 test('pending movement uses producer stat watermarks without exposing internal ordering data', () => {
   const before = initial().state;
   const after = { ...before, _statEvents: [

@@ -33,6 +33,7 @@ export function StartScreen({
   playerUsername,
   playerUsernameSpecial,
   onResumeGame,
+  onTutorial,
   onlineOptionsExtra,
   onSpectateRoom,
 }) {
@@ -54,7 +55,8 @@ export function StartScreen({
     <div className="toe-start-screen" style={{ '--toe-start-control-scale': getStartScreenControlScale(vw, vh) }} onClickCapture={handleUiSfxCapture}>
       <div className="toe-start-background" style={{ backgroundImage: "url('" + buildPublicUrl('/img/bg/bg_main.webp') + "')" }} />
       <div className="toe-start-shade" />
-      {onResumeGame && <button className="toe-button" onClick={onResumeGame} style={{ position: 'fixed', top: 14, left: 14, zIndex: 120, padding: '8px 18px', transform: 'scale(var(--toe-start-control-scale))', transformOrigin: 'left top' }}>继续单机</button>}
+      {onResumeGame && <button className="toe-button toe-start-resume" onClick={onResumeGame}>继续单机</button>}
+      {onTutorial && <button className="toe-button toe-start-tutorial" onClick={onTutorial}>新手教学</button>}
       <div className="toe-start-stage" data-start-scale={scale} style={{
         width: START_SCREEN_WIDTH, height: START_SCREEN_HEIGHT,
         transform: 'translate(-50%, -50%) scale(' + scale + ')',

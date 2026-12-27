@@ -12,9 +12,11 @@ import { GameLayerPortal } from '../../ui/GameLayerPortal';
 import { useBattleResponsiveLayout } from '../../hooks/useBattleResponsiveLayout';
 import { getBattleBackgroundStyle } from './battleBackground';
 import { RINFO } from '../../game/setup';
+import { isLocalWinnerSeat } from '../../game/rotateState';
 import { createAuthorityPresentation } from './model';
 import { AUTHORITY_PRESENTATION_COMMANDS, createAuthorityCommandDispatcher } from './commands';
 import { useAuthorityPresentation } from '../useAuthorityPresentation';
+import { getAuthoritySettlementLog } from '../presentationEvents';
 import { useAuthorityEmoji } from '../useAuthorityEmoji';
 import { FlyingEmoji } from '../../components/ui/FlyingEmoji';
 import { AuthorityDecisionLayer } from './AuthorityDecisionLayer';
@@ -118,6 +120,9 @@ export default function AuthorityBattlePresentation({ view, session, offline, on
     && Number.isInteger(model.hunt.targetSeat) && (isSpectating || model.hunt.targetSeat !== 0) ? model.hunt : null;
   const decisionNow = !offline && Number.isFinite(presentation.serverNow) ? Math.max(presentation.serverNow, view.presentation?.notBefore || 0) : now;
   const decisionSeconds = view.decision.deadline == null ? null : Math.max(0, Math.ceil((view.decision.deadline - decisionNow) / 1000));
+  // The server sends one deadline. Turn, discard and hunt already have named clocks on the board.
+  const localSeconds = view.decision.actions.length ? decisionSeconds : null;
+  const genericDecision = localSeconds !== null && !['ACTION', 'DISCARD_PHASE', 'HUNT_WAIT_REVEAL'].includes(phase);
   const houndsSeconds = view.hounds ? Math.max(0, Math.ceil((view.hounds.deadline == null ? view.hounds.remainingMs : view.hounds.deadline - decisionNow) / 1000)) : null;
   const battleBackgroundStyle = getBattleBackgroundStyle(model.expansionKey, layout.isMobile);
   const publicHint = blindAction ? '点击对手手牌区，随机暗抽一张手牌'
@@ -143,16 +148,18 @@ export default function AuthorityBattlePresentation({ view, session, offline, on
   const finalAnimation = terminal.scene?.type === 'god' ? <GodResurrectionAnim onDone={terminal.finish} />
     : terminal.scene?.type === 'treasure'
       ? <TreasureMapAnim key={terminal.scene.id} hand={terminal.scene.cards} sourcePlayerIndex={terminal.scene.displaySeat}
-        subtitle={`${terminal.scene.name} 集齐了全部编号！`} autoConfirmMs={3000} onConfirm={terminal.finish} /> : null;
+        subtitle={`${terminal.scene.name} 集齐了全部编号！`} autoConfirmMs={view.tutorial ? null : 3000} onConfirm={terminal.finish} /> : null;
   const playing = !!presentation.busy || !!finalAnimation || roleRevealing;
   useEffect(() => { onPresentationBusyChange?.(playing, { matchId: view.matchId, revision: view.revision }); },
     [playing, view.matchId, view.revision, onPresentationBusyChange]);
   const logs = presentation.visibleLog || [];
+  const settlementLog = useMemo(() => showLog ? getAuthoritySettlementLog(view.events, model, presentation.visibleLog) : [],
+    [showLog, view.events, model, presentation.visibleLog]);
   const peek = view.peeks?.find(item => item.cards?.length);
   if (finished && !finalAnimation && !view.tutorial) return <>
-    <GameResultScreen players={model.players} gameOver={result} iWon={view.viewerSeat !== null && (result.winner === me.role && !me.isDead || result.winnerIdx === 0 || result.winnerIdx2 === 0)}
-      isMultiplayer={!offline && !isSpectating} onReturnRoom={onReturn} onRestart={onRestart} onHome={onExit} onShowLog={() => setShowLog(true)} onClickCapture={onUiSfxCapture}>
-      {showLog && <FullLogModal log={logs} onClose={() => setShowLog(false)} />}
+    <GameResultScreen players={model.players} gameOver={result} iWon={!isSpectating && (result.winner === '寻宝者' ? isLocalWinnerSeat(result) : result.winner === me.role)}
+      isMultiplayer={!offline} isSpectating={isSpectating} onReturnRoom={onReturn} onRestart={onRestart} onHome={onExit} onShowLog={() => setShowLog(true)} onClickCapture={onUiSfxCapture}>
+      {showLog && <FullLogModal log={settlementLog} onClose={() => setShowLog(false)} />}
     </GameResultScreen><style>{GLOBAL_STYLES}</style>
   </>;
   return <>
@@ -166,8 +173,9 @@ export default function AuthorityBattlePresentation({ view, session, offline, on
       isDiscardPhaseResolving={busy} isDiscardPhasePromptActive={has('turn.discard')} isBlocked={busy}
       displayPhaseLabel={PHASE_LABELS[phase] || ACTION_LABELS[view.decision.actions[0]?.type] || '等待决策'} cardHintText={hint}
       promptWarningTextColor="#df9b76" promptActiveTextColor="#dfcf9e" promptCautionTextColor="#df9b76" promptSafeTextColor="#94c49f" promptMutedTextColor="#958b79"
-      isLocalHuntRevealPrompt={has('hunt.reveal')} mpTurnSec={decisionSeconds} mpCthSec={decisionSeconds} mpDiscardSec={decisionSeconds} mpHuntSec={decisionSeconds} mpDecisionSec={decisionSeconds}
-      isLocalMpDecisionActive={view.decision.actions.length > 0} isMpCthDecisionPhase={false} houndsTimerVisible={!!view.hounds} houndsSecLeft={houndsSeconds}
+      isLocalHuntRevealPrompt={has('hunt.reveal')} mpTurnSec={phase === 'ACTION' ? localSeconds : null}
+      mpDiscardSec={localSeconds} mpHuntSec={decisionSeconds} mpDecisionSec={localSeconds}
+      isLocalMpDecisionActive={genericDecision} isMpCthDecisionPhase={false} houndsTimerVisible={!!view.hounds} houndsSecLeft={houndsSeconds}
       anim={presentation.anim} animExiting={presentation.animExiting} sceneShake={presentation.sceneShake} hitIndices={presentation.hitIndices || []} sanHitIndices={presentation.sanHitIndices || []}
       hpHealIndices={presentation.hpHealIndices || []} sanHealIndices={presentation.sanHealIndices || []} guillotinedPids={guillotinedPids}
       godHighlightPanelBursts={presentation.godHighlightPanelBursts || {}} damageLinkGhosts={presentation.damageLinkGhosts || []} damageLinkEstablishAnims={presentation.damageLinkEstablishAnims || []} selectingOther={!!targetAction}
@@ -191,7 +199,8 @@ export default function AuthorityBattlePresentation({ view, session, offline, on
         publicConfirm: publicAction?.type === 'hunt.loot' && !busy ? { selected: selected.length, count: publicAction.count,
           onConfirm: () => send('hunt.loot', { cardIndices: selected }) } : null }}
       decisionLayer={<AuthorityDecisionLayer key={view.decision.id} model={model} send={send} busy={busy || !!finalAnimation} publicCardsOnBoard tutorialRefs={refs} />}
-      tutorialOverlayHidden showTutorial={false} isScriptedTutorial={false} pendingRoleSelection={false} isTutorialActionAllowed={() => true}
+      tutorialOverlayHidden showTutorial={false} isScriptedTutorial={!!view.tutorial} pendingRoleSelection={false}
+      isTutorialActionAllowed={action => action.type === 'useSkill' ? has('skill.begin') : action.type === 'selectTarget' && targetAllowed(action.pid)}
       globalStyles={GLOBAL_STYLES} battleBackgroundStyle={battleBackgroundStyle}
       drawBackgroundCameraActive={presentation.anim?.type === 'DRAW_BACKGROUND_CAMERA_PRE' || (presentation.anim?.type === 'DRAW_CARD' && !presentation.anim?.card?.effect && !presentation.anim?.disableDrawBackgroundCamera)} zhuLitCardsForView={view.litDeck || []}
       swapBlindCardLayout={{ width: 110, height: 166, gap: 14, maxWidth: '92vw', titleFontSize: 20, hintFontSize: 15, nameFontSize: 12 }} isDisconnected={!offline && session.socket?.connected === false}

@@ -101,23 +101,36 @@ function startAuthorityTurn(state) {
   const visuals = [...new Map([...(state._visualEvents || []), ...(next._visualEvents || [])]
     .filter(event => event?.id).map(event => [event.id, event])).values()];
   const priorIds = new Set((state._visualEvents || []).map(event => event.id));
-  const bannerIds = visuals.filter(event => event.type === 'turnStart' && event.playerIdx === next.currentTurn
-    && event.turnKey === next._turnKey).map(event => event.id);
-  return { ...next, _visualEvents: visuals.map(event => event.type === 'turnStart'
-    && event.playerIdx === next.currentTurn && event.turnKey === next._turnKey
-    ? { ...event, presentationAfterStatIds: afterStatIds, presentationBeforeStatIds: beforeStatIds,
-      presentationAfterEventIds: [
-        ...(state._visualEvents || []).map(prior => prior.id).filter(Boolean),
-        ...(state._pendingPublicEvents || []).map((prior, index) => prior.presentationEventId || `pending:${index}`),
-      ] } : !priorIds.has(event.id) && event.type === 'cardEffect' && event.effectKey === 'playerRestChanged'
-        && event.payload?.isResting === false
-        ? { ...event, presentationBeforeEventIds: [...(event.presentationBeforeEventIds || []), ...bannerIds],
-          presentationAfterEventIds: [...(event.presentationAfterEventIds || []),
-          ...(state._visualEvents || []).map(prior => prior.id).filter(Boolean),
-          ...(state._pendingPublicEvents || []).map((prior, index) => prior.presentationEventId || `pending:${index}`)] }
-        : !priorIds.has(event.id) && (['drawCard', 'deckReshuffle', 'tsgSlimePop', 'godPowerBlocked'].includes(event.type)
-          || event.type === 'cardEffect' && event.effectKey === 'blackGoatPulse')
-      ? { ...event, presentationAfterEventIds: [...(event.presentationAfterEventIds || []), ...bannerIds] } : event) };
+  const priorEvents = [...priorIds, ...(state._pendingPublicEvents || [])
+    .map((event, index) => event.presentationEventId || `pending:${index}`)];
+  // A fatal turn opening can recursively start another turn in this command.
+  // Keep each banner and its wake-ups after the preceding turn's settlement.
+  const openings = new Map();
+  const remaining = new Set(beforeStatIds);
+  for (const banner of visuals.filter(event => event.type === 'turnStart' && !priorIds.has(event.id))) {
+    openings.set(banner.turnKey, { id: banner.id, after: [...afterStatIds], before: [...remaining] });
+    for (const event of visuals) {
+      if (event.turnKey !== banner.turnKey || priorIds.has(event.id)) continue;
+      for (const id of [...(event.statEventIds || []), ...(event.statEvents || []).map(stat => stat.id)]) {
+        if (remaining.delete(id)) afterStatIds.push(id);
+      }
+    }
+  }
+  return { ...next, _visualEvents: visuals.map(event => {
+    const opening = openings.get(event.turnKey);
+    if (priorIds.has(event.id) || !opening) return event;
+    if (event.type === 'turnStart') return { ...event, presentationAfterStatIds: opening.after,
+      presentationBeforeStatIds: opening.before, presentationAfterEventIds: priorEvents };
+    if (event.type === 'cardEffect' && event.effectKey === 'playerRestChanged' && event.payload?.isResting === false) {
+      return { ...event, presentationBeforeEventIds: [...(event.presentationBeforeEventIds || []), opening.id],
+        presentationAfterEventIds: [...(event.presentationAfterEventIds || []), ...priorEvents] };
+    }
+    if (['drawCard', 'deckReshuffle', 'tsgSlimePop', 'godPowerBlocked'].includes(event.type)
+      || event.type === 'cardEffect' && event.effectKey === 'blackGoatPulse') {
+      return { ...event, presentationAfterEventIds: [...(event.presentationAfterEventIds || []), opening.id] };
+    }
+    return event;
+  }) };
 }
 
 function appendPendingIncomeEvent(state, pending, income) {

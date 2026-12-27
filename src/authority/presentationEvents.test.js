@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createAuthorityAnimationTransaction, createAuthorityEventBuffer } from './presentationEvents';
+import { createAuthorityAnimationTransaction, createAuthorityEventBuffer, getAuthoritySettlementLog } from './presentationEvents';
 import { applyStatAnimationImpact, primeDisplayStatsForStatQueue } from '../game/statEvents';
 import { useAnimationQueue } from '../hooks/useAnimationQueue';
 import { prepareAnimQueueLogs } from '../game/animLogs';
@@ -20,6 +20,19 @@ const baseline = { version: 2, matchId: 'm', revision: 0, viewerSeat: 1, players
 const loss = { id: 'loss', type: 'statChanged', seat: 1, kind: 'HP_LOSS', fromHp: 6, hp: 4, fromSan: 5, san: 5 };
 
 describe('safe authority events to original animation queue', () => {
+  it('recovers projected history for settlement without replaying or duplicating the live suffix', () => {
+    const events = [...baseline.events, loss, { ...baseline.events[0], id: 'another' }];
+    const visible = ['── 对方 的回合开始 ──'];
+    const saved = structuredClone(events);
+    expect(getAuthoritySettlementLog(events, model, visible)).toEqual([
+      '── 对方 的回合开始 ──', '本方：HP 6 → 4', '── 对方 的回合开始 ──',
+    ]);
+    expect(events).toEqual(saved);
+    expect(getAuthoritySettlementLog(baseline.events, model, [])).toEqual(visible);
+    expect(getAuthoritySettlementLog([{ ...loss, hp: undefined }], model, [])).toEqual([]);
+    expect(getAuthoritySettlementLog([], model, visible)).toEqual(visible);
+  });
+
   it.each(['deck', 'discard'])('preserves the explicit %s draw origin for the original card-flight renderer', sourcePile => {
     const card = { id: 'public-draw', name: 'Public card' };
     const transaction = createAuthorityAnimationTransaction([
