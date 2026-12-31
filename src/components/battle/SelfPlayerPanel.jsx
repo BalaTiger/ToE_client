@@ -1,3 +1,4 @@
+import { ROLE_ART } from '../roleArt';
 import { GOD_DEFS } from '../../constants/card';
 import { _getZoomCompensatedRect } from '../../utils/dom';
 import { DDCard } from '../cards';
@@ -187,7 +188,7 @@ export function SelfPlayerPanel({
       />
 
       {(hpHealIndices.includes(0) || sanHealIndices.includes(0)) && (
-        <HealCrossEffect color={sanHealIndices.includes(0) ? '#a78bfa' : '#4ade80'} />
+        <HealCrossEffect color={sanHealIndices.includes(0) ? '#89d6d3' : '#f6d08b'} />
       )}
       {godHighlightPanelBursts[0]?.godKey && (
         <GodHighlightBurst
@@ -233,7 +234,7 @@ export function SelfPlayerPanel({
                   fontWeight: 700,
                   fontSize: fontSizes.body,
                   color: ri.col,
-                  '--toe-role-color': player.role === '邪祀者' ? '#BA9BCB' : ri.col,
+                  '--toe-role-color': ROLE_ART[player.role]?.accent ?? ri.col,
                   textShadow: '0 1px 3px #000',
                   letterSpacing: 1,
                 }}

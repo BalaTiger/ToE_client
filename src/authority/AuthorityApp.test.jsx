@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   offline: [], remote: [], tutorials: [], preferences: { gamma: 1, musicVolume: 0.5, sfxVolume: 0.7 },
   audio: { noteUserGesture: vi.fn(), playOpenSound: vi.fn(), playCloseSound: vi.fn() },
 }));
-vi.mock('react', async original => ({ ...await original(), useState: (...args) => mocks.state(...args),
+vi.mock('react', async original => ({ ...await original(), useMemo: init => init(), useState: (...args) => mocks.state(...args),
   useRef: (...args) => mocks.ref(...args), useEffect: (...args) => mocks.effect(...args),
   useCallback: (...args) => mocks.callback(...args), useSyncExternalStore: (...args) => mocks.external(...args) }));
 vi.mock('../components/GlobalStyles', () => ({ GLOBAL_STYLES: '' }));
@@ -33,6 +33,8 @@ vi.mock('./presentation/AuthorityBattlePresentation', () => ({ default: () => nu
 vi.mock('../hooks/useGamePreferences', () => ({ useGamePreferences: () => mocks.preferences }));
 vi.mock('../hooks/useGameAudio', () => ({ useGameAudio: () => mocks.audio }));
 vi.mock('../utils/runtime', () => ({ FIRST_BATTLE_DONE_KEY: 'first-battle',
+  isLocalTestHost: () => window.location?.hostname === 'localhost', LOCAL_DEBUG_KEY: 'cthulhu_local_debug_mode',
+  safeLS: { get: key => window.localStorage.getItem(key), set: (key, value) => window.localStorage.setItem(key, value) },
   getRuntimeServerUrl: () => 'http://127.0.0.1:3002', getRuntimeSocketPath: () => '/socket.io' }));
 vi.mock('../utils/socketIoClient', () => ({ loadSocketIO: vi.fn() }));
 vi.mock('../../packages/rules/src/offline.js', () => ({ loadOfflineSave: vi.fn() }));
@@ -131,6 +133,34 @@ async function onlineMatch() {
 }
 
 describe('authority root controller', () => {
+  it('applies enabled local GM preferences to a fresh solo game and consumes the guide override', () => {
+    window.location = { hostname: 'localhost' };
+    window.localStorage.removeItem(TUTORIAL_DONE_KEY);
+    window.localStorage.setItem('cthulhu_local_debug_mode', '1');
+    window.localStorage.setItem('cthulhu_debug_expansion', 'temporary_stars_call');
+    window.localStorage.setItem('cthulhu_debug_role_composition', '2-2-1');
+    window.localStorage.setItem('cthulhu_debug_tutorial_prompt_mode', 'hide');
+    window.localStorage.setItem('cthulhu_debug_force_card', '1');
+    expect(lobby().onOpenGm).toBeTypeOf('function');
+    lobby().onOffline();
+    find(app.render(), RoleSelectionDialog).props.onSelect('追猎者');
+    expect(mocks.offline[0].options).toMatchObject({ expansionKey: 'temporary_stars_call', guideMode: 'hide',
+      roleCounts: { 寻宝者: 2, 追猎者: 2, 邪祀者: 1 }, debugDraw: { target: 'player', type: 'zone' } });
+    expect(battle().onOpenGm).toBeTypeOf('function');
+    expect(window.localStorage.getItem('cthulhu_debug_tutorial_prompt_mode')).toBe('default');
+    expect(window.localStorage.getItem(TUTORIAL_DONE_KEY)).toBeNull();
+  });
+  it('keeps the GM menu out of public hosts, tutorials and online matches', async () => {
+    window.localStorage.setItem('cthulhu_local_debug_mode', '1');
+    expect(lobby().onOpenGm).toBeUndefined();
+    window.location = { hostname: 'localhost' };
+    lobby().onTutorial();
+    find(app.render(), TutorialOverlay).props.onStart();
+    expect(battle().onOpenGm).toBeUndefined();
+    await battle().onExit();
+    await onlineMatch();
+    expect(battle().onOpenGm).toBeUndefined();
+  });
   it('opens the tutorial from the home control even after completion', () => {
     lobby().onTutorial();
     expect(lobby().onTutorial).toBeUndefined();

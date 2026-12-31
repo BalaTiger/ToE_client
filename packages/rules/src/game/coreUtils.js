@@ -440,3 +440,31 @@ export function sortInspectionTargets(targets,startIndex,totalPlayers){
   const uniq=[...new Set((targets||[]).filter(i=>i!=null))];
   return uniq.sort((a,b)=>(((a-startIndex)+totalPlayers)%totalPlayers)-(((b-startIndex)+totalPlayers)%totalPlayers));
 }
+
+/**
+ * 检查两张卡是否满足追捕匹配规则。
+ * - 被捕者展示非区域牌：追捕者弃任意牌都成功
+ * - 追捕者弃非区域牌去匹配区域牌：失败
+ * - 空白区域牌默认匹配
+ * - 否则字母或数字相同即匹配
+ */
+export function cardsHuntMatch(a, b) {
+  if (!a || !b) return false;
+  if (isBlackGoatYoung(a) || isBlackGoatYoung(b) || isTsathogguaSlime(a) || isTsathogguaSlime(b)) return false; // 衍生牌不可被任何卡牌匹配
+  if (!isZoneCard(b)) return true;      // 被捕者展示非区域牌 → 追捕者弃任意牌成功
+  if (!isZoneCard(a)) return false;     // 追捕者弃非区域牌去匹配区域牌 → 失败
+  if (isBlankZoneCard(a) || isBlankZoneCard(b)) return true;
+  return a.letter === b.letter || a.number === b.number;
+}
+
+/**
+ * 清空玩家的神牌区域，并将神牌移入弃牌堆。
+ */
+export function clearPlayerGodZone(targetPlayer, discard) {
+  if (targetPlayer?.godZone?.length) discard.push(...targetPlayer.godZone);
+  if (targetPlayer) {
+    targetPlayer.godZone = [];
+    targetPlayer.godName = null;
+    targetPlayer.godLevel = 0;
+  }
+}

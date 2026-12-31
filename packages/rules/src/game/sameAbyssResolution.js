@@ -1,4 +1,4 @@
-import { chooseAiSameAbyssAction, getSameAbyssDiscardCount } from './aiDiscardChoices.js';
+import { nextSameAbyssDiscardIndex, getSameAbyssDiscardCount } from './sameAbyssDiscard.js';
 import { copyPlayers, isVanishingDerivedCard, makeInspectionMeta } from './coreUtils.js';
 import { applyBalanceDiscardSideEffects } from './balanceCards.js';
 import { applyHpDamageWithLink, applyInspectionForSanLoss, submitLossEvents } from './effectEngine.js';
@@ -43,7 +43,8 @@ export function resolveSameAbyssState(gs, { choice = null, card = null } = {}) {
   const continuation = { ...buildTargetContinuationAbilityData(ad), actorIdx, targetIdx,
     _turnOwner: turnOwner };
   const forced = !!(gs._sameAbyssContinuation || ad.forceDiscard);
-  const selected = forced ? 'discard' : choice || chooseAiSameAbyssAction(state, targetIdx, actorIdx)?.type;
+  const selected = forced ? 'discard' : choice;
+  if (selected !== 'discard' && selected !== 'damage') throw new TypeError('Expected a Same Abyss choice');
   const pause = damage => {
     state.phase = damage.phase;
     state.abilityData = damage.abilityData;
@@ -53,9 +54,7 @@ export function resolveSameAbyssState(gs, { choice = null, card = null } = {}) {
   if (selected === 'discard') {
     if (!forced) state.log.push(`【同归深渊】${state.players[targetIdx].name} 选择弃置手牌`);
     while (!state.players[targetIdx].isDead && obligation() > 0) {
-      const plan = chooseAiSameAbyssAction(state, targetIdx, actorIdx,
-        { forceDiscard: true });
-      const index = plan?.cardIndices?.[0];
+      const index = nextSameAbyssDiscardIndex(state, targetIdx, actorIdx);
       if (index == null || index < 0) break;
       const beforePlayers = copyPlayers(state.players);
       const beforeDiscard = [...state.discard];

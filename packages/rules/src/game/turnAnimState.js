@@ -121,7 +121,15 @@ export function scopeTurnStartVisualEvents(events = []) {
 }
 
 export function withClearedTurnAnimFields(state, extra = {}) {
-  return { ...state, ...EMPTY_TURN_ANIM_FIELDS, ...extra };
+  // An intent can continue through a target choice or an Endless Corridor
+  // replay before its events are published. Clear stale draw hints, but keep
+  // the command's ordered stat journal until compactAuthorityState runs.
+  return {
+    ...state,
+    ...EMPTY_TURN_ANIM_FIELDS,
+    ...(state?._intentEngine ? { _statEvents: state._statEvents || [] } : {}),
+    ...extra,
+  };
 }
 
 export function withClearedReplayAnimFields(state, extra = {}) {

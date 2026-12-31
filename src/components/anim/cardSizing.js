@@ -2,6 +2,20 @@ import { CARD_FACE_RATIO } from '../cards/CardFaceAssets';
 import { getPileCardAnchor } from '../../utils/dom';
 import { CARD_PERSPECTIVE_RATIO } from '../../utils/cardPlane';
 
+// Take the card just inside the drawer's hand before bringing it up to read.
+// Leave enough room for the tilted corners on a short landscape viewport.
+export function getDrawPickupAnchor(hand, viewport, revealWidth, local) {
+  const width = revealWidth * (local ? .78 : .54);
+  const height = width * CARD_FACE_RATIO;
+  const margin = height * .6;
+  const y = hand.y + (local ? -.33 : .59) * height;
+  return {
+    x: Math.max(width * .68, Math.min(viewport.w - width * .68, hand.x)),
+    y: Math.max(margin, Math.min(viewport.h - margin, y)),
+    width, height, tilt: local ? 26 : 18, rotation: local ? -13 : 11,
+  };
+}
+
 // Screen translation stays outside this fragment. Scaling before perspective
 // keeps the same projected silhouette when one sprite serves two native sizes.
 export const CARD_FLIGHT_POSE = Object.fromEntries(['from', 'mid', 'to'].map(stage => [stage,
@@ -35,6 +49,7 @@ export function getCardFlightStyle(from, to, minimumWidth = 0, pitch = 'arc') {
   return {
     width, height: width * CARD_FACE_RATIO,
     aspectRatio: '392 / 590', boxSizing: 'border-box',
+    '--flight-arc': Math.min(1.5, Math.hypot(to.x - from.x, to.y - from.y) / 340),
     '--tx': `${to.x - from.x}px`, '--ty': `${to.y - from.y}px`,
     '--from-scale': fromWidth / width, '--to-scale': toWidth / width,
     '--from-plane': from.revealTransform

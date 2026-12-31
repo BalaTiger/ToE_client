@@ -47,6 +47,11 @@ export const BATTLE_THEME_BY_EXPANSION = {
   },
 };
 
+// The bow spray, forward surges and wet surfaces share the same wave clock.
+export const SAILING_WAVE_MS = 920;
+export const SAILING_WAVES = 3;
+export const SAILING_DURATION_MS = SAILING_WAVE_MS * SAILING_WAVES;
+
 // Exploration camera follows the environment theme, independently of the UI layout.
 export const BATTLE_CAMERA_BY_EXPANSION = {
   '地神的潜影': { animation: 'toeDrawBackgroundWalk', origin: '50% 48%' },

@@ -1,7 +1,7 @@
 import { copyPlayers, makeInspectionMeta } from './coreUtils.js';
 import { applyInspectionForSanLoss } from './effectEngine.js';
 import { deriveEffectDecisionState } from './effectStatePatch.js';
-import { checkWin, markTerminalVisualEventBoundary, resolveGodEncounterForAI } from './turnEngine.js';
+import { checkWin, markTerminalVisualEventBoundary, resolveGodEncounterForAI } from './aiTurnEngine.js';
 import { cardIdentity } from './cardIdentity.js';
 import { VISUAL_EVENT } from './visualEvents.js';
 import { discardDeadDrawerGod } from './deadGodEncounter.js';

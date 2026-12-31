@@ -9,7 +9,7 @@ import {
   requestZhuReveal,
 } from './zhuPower.js';
 
-export function resolveMpTimeoutToAction(gs) {
+export function resolveMpTimeoutToAction(gs, decisions = null) {
   const phase = gs?.phase;
   if (phase === 'ACTION' || phase === 'DISCARD_PHASE') return gs;
 
@@ -22,7 +22,7 @@ export function resolveMpTimeoutToAction(gs) {
         let D = [...gs.deck];
         let Disc = [...gs.discard];
         const drawerIdx = dr.drawerIdx ?? 0;
-        const res = applyFx(dr.card, drawerIdx, null, P, D, Disc, gs);
+        const res = applyFx(dr.card, drawerIdx, null, P, D, Disc, gs, false, [], decisions);
         P = res.P;
         D = res.D;
         Disc = res.Disc;
@@ -94,7 +94,7 @@ export function resolveMpTimeoutToAction(gs) {
         abilityData: buildZhuRevealAbilityData(zhuRequest),
       };
     }
-    const res = playerDrawCard(P, D, Disc, 0, gs);
+    const res = playerDrawCard(P, D, Disc, 0, gs, { effects: decisions });
     P = res.P;
     D = res.D;
     Disc = res.Disc;

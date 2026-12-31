@@ -49,9 +49,9 @@ function PublicCardChoice({ action, model, send }) {
 }
 
 /** The original modal/card components receive only recipient-visible data and intent callbacks. */
-export function AuthorityDecisionLayer({ model, send, busy, publicCardsOnBoard = false, tutorialRefs = {} }) {
+export function AuthorityDecisionLayer({ model, send, busy, liveDraw, chooseEarly, queuedDraw, publicCardsOnBoard = false, tutorialRefs = {} }) {
   const view = model.view, actions = view.decision.actions;
-  if (busy || view.gameOver) return null;
+  if (view.gameOver || (busy && !liveDraw && !queuedDraw && !chooseEarly)) return null;
   const get = type => actions.find(action => action.type === type);
   const draw = get('draw.keep') || get('draw.discard');
   const god = get('god.choose');
@@ -60,11 +60,19 @@ export function AuthorityDecisionLayer({ model, send, busy, publicCardsOnBoard =
       {get('draw.keep') && <Choice onClick={() => send('draw.keep')}>收入手牌</Choice>}
       {get('draw.discard') && <Choice onClick={() => send('draw.discard')}>弃置此牌</Choice>}
     </AuthorityDialog>;
-    return <CardFlipAnim card={view.draw.card} targetPid={model.toDisplaySeat(view.draw.owner)} skipTravel settled expansionKey={model.expansionKey} decisionKind="draw-reveal">
-      <DrawRevealActions drawReveal={{ card: view.draw.card }} canChoose canKeep={!!get('draw.keep')} canDiscard={!!get('draw.discard')}
-        keepButtonRef={tutorialRefs.drawRevealKeepButtonRef} onKeep={() => send('draw.keep')} onDiscard={() => send('draw.discard')} />
+    const choose = chooseEarly || (!busy && !liveDraw ? send : null);
+    return <CardFlipAnim card={liveDraw?.card ?? view.draw.card} targetPid={model.toDisplaySeat(view.draw.owner)}
+      skipTravel={!liveDraw || !!liveDraw.skipTravel} settled={!liveDraw} earlyActions={!!liveDraw} paused={!!view.status?.paused}
+      sourcePile={liveDraw?.sourcePile} triggerName={liveDraw?.triggerName} guessCorrect={liveDraw?.guessCorrect}
+      expansionKey={model.expansionKey} decisionKind="draw-reveal">
+      {queuedDraw ? <div className="toe-reveal-decision-actions toe-reveal-decision-note" role="status">
+        {queuedDraw === 'draw.keep' ? '收入手牌' : '弃置此牌'} · 等待结算…
+      </div> : choose && <DrawRevealActions drawReveal={{ card: view.draw.card }} canChoose
+        canKeep={!!get('draw.keep')} canDiscard={!!get('draw.discard')}
+        keepButtonRef={tutorialRefs.drawRevealKeepButtonRef} onKeep={() => choose('draw.keep')} onDiscard={() => choose('draw.discard')} />}
     </CardFlipAnim>;
   }
+  if (busy) return null;
   if (god && view.godEncounter) {
     const choices = god.choices || [];
     return <CardFlipAnim card={view.godEncounter.card} targetPid={model.toDisplaySeat(view.godEncounter.owner)} skipTravel settled expansionKey={model.expansionKey} decisionKind="god-choice">

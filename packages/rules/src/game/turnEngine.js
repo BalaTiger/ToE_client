@@ -1,6 +1,10 @@
 import { ruleRandom } from '../runtime.js';
 import {
   shuffle,
+  clearPlayerGodZone,
+  ROLE_TREASURE,
+  ROLE_CULTIST,
+  isRevealedCultist,
   copyPlayers,
   isDodgeableZoneCard,
   shouldTriggerTreasureDodge,
@@ -12,17 +16,13 @@ import {
   isGeomagneticRestore,
   killPlayerState,
   tryVritraImmortal,
-  canRevealForHunt,
   formatSanLoss,
 } from './coreUtils.js';
-import { aiShouldKeepZoneCard, chooseAiCultistBewitchPlan, getHunterChaseTargets } from './ai.js';
 import { checkWin } from './victory.js';
 export { checkWin } from './victory.js';
-import { clearPlayerGodZone } from './aiTurn.js';
 import { appendCardReceiptEvent, createCardReceiptEvent } from './cardReceiptEvents.js';
 import { splitAnimBoundLogs } from './animLogs.js';
 import { GOD_DEFS, createBlackGoatYoungCard, createTsathogguaSlimeCard } from '../constants/card.js';
-import { ROLE_TREASURE, ROLE_HUNTER, ROLE_CULTIST, isRevealedCultist } from './coreUtils.js';
 import { applyFx, applyInspectionForSanLoss, submitLossEvents } from './effectEngine.js';
 import { appendStatChangeResult, submitRecoveryEvents } from './statChangeEngine.js';
 import {
@@ -189,140 +189,6 @@ export function shouldTriggerGodResurrection(gs) {
   const hasCultists = gs.players.some(p => p.role === ROLE_CULTIST);
   if (!hasCultists) return false;
   return gs.players.some(p => !p.isDead && p.san <= 0);
-}
-
-function getShuOffspringTargets(ci, P) {
-  return P
-    .map((player, idx) => ({ player, idx }))
-    .filter(({ player, idx }) => idx !== ci && player && !player.isDead && canGodPowerAffect(player));
-}
-
-function chooseOtherShuTarget(ci, P, role) {
-  const targets = getShuOffspringTargets(ci, P);
-  if (!targets.length) return ci;
-  if (role === ROLE_HUNTER) {
-    return [...targets].sort((a, b) => {
-      const aPref = a.player.hp < a.player.san ? 0 : 1;
-      const bPref = b.player.hp < b.player.san ? 0 : 1;
-      return aPref - bPref || a.player.hp - b.player.hp || b.player.san - a.player.san || a.idx - b.idx;
-    })[0].idx;
-  }
-  if (role === ROLE_CULTIST) {
-    return [...targets].sort((a, b) => {
-      const aPref = a.player.san < a.player.hp ? 0 : 1;
-      const bPref = b.player.san < b.player.hp ? 0 : 1;
-      return aPref - bPref || a.player.san - b.player.san || b.player.hp - a.player.hp || a.idx - b.idx;
-    })[0].idx;
-  }
-  return targets[Math.floor(ruleRandom() * targets.length)].idx;
-}
-
-function shouldAiKeepActionForSkill(ci, P, role) {
-  const actor = P?.[ci];
-  if (!actor || actor.isDead) return false;
-  if (role === ROLE_HUNTER) {
-    return (actor.hand || []).some(canRevealForHunt) && getHunterChaseTargets(P, ci).length > 0;
-  }
-  if (role === ROLE_CULTIST) {
-    return !!chooseAiCultistBewitchPlan(P, ci);
-  }
-  return false;
-}
-
-/** AI 自动选择 SHU 黑暗子嗣的目标。会避免让黑山羊幼仔占掉更高价值的追捕/蛊惑行动。 */
-function _chooseAiShuTarget(ci, P) {
-  const actor = P?.[ci];
-  const role = actor?._nyaBorrow || actor?.role;
-  if (role === ROLE_TREASURE) return chooseOtherShuTarget(ci, P, role);
-  if (shouldAiKeepActionForSkill(ci, P, role)) return chooseOtherShuTarget(ci, P, role);
-  if (canGodPowerAffect(actor)) return ci;
-  return chooseOtherShuTarget(ci, P, role);
-}
-
-function getAiGodPowerScore(godKey, ci, players, level = 1) {
-  const actor = players?.[ci];
-  if (!actor || actor.isDead || !godKey || hasGodPowerImmunity(actor)) return -2;
-  const role = actor._nyaBorrow || actor.role;
-  const living = (players || []).filter(p => p && !p.isDead);
-  const livingOthers = living.filter(p => p !== actor);
-  const deadOthers = (players || []).filter((p, idx) => idx !== ci && p?.isDead);
-  const lowSanOpponents = livingOthers.filter(p => p.role !== ROLE_CULTIST && p.san <= 6).length;
-  const lowHpActor = actor.hp <= 4;
-  const handCount = actor.hand?.length || 0;
-  const roleDrawValue = role === ROLE_TREASURE ? 1.2 : role === ROLE_CULTIST ? 1.0 : 0.65;
-
-  switch (godKey) {
-    case 'NYA': {
-      let score = -1.2;
-      if (deadOthers.length) score += 1.3 + Math.min(1.2, deadOthers.length * 0.4);
-      if (role === ROLE_TREASURE && deadOthers.some(p => p.role === ROLE_TREASURE)) score += 0.8;
-      if (role === ROLE_CULTIST && deadOthers.some(p => p.role === ROLE_CULTIST)) score += 0.7;
-      if (role === ROLE_HUNTER && deadOthers.some(p => p.role !== ROLE_HUNTER)) score += 0.4;
-      if (!deadOthers.length && living.length >= players.length) score -= role === ROLE_HUNTER ? 0.7 : 1.4;
-      score += (level - 1) * 0.35;
-      return score;
-    }
-    case 'CTH':
-      return 0.65 + roleDrawValue * level + (actor.isResting ? 0.8 : 0) + (handCount <= 2 ? 0.35 : 0);
-    case 'SHU':
-      return role === ROLE_CULTIST
-        ? 1.6 + level * 0.85 + lowSanOpponents * 0.25
-        : role === ROLE_HUNTER
-          ? 0.25 + level * 0.2
-          : 0.15 + level * 0.25;
-    case 'ZHU':
-      return 1.0 + level * 0.45 + (role === ROLE_TREASURE ? 0.35 : 0) + (role === ROLE_CULTIST ? 0.2 : 0);
-    case 'APO':
-      return role === ROLE_HUNTER
-        ? -3.6 - level * 0.65
-        : role === ROLE_CULTIST
-          ? 1.4 + level * 0.7 + lowSanOpponents * 0.35
-          : -0.7 + level * 0.15;
-    case 'VRI':
-      return 0.65 + (role === ROLE_HUNTER ? 0.75 : 0) + (role === ROLE_TREASURE ? 0.45 : 0) + (lowHpActor ? 1.25 : 0) + level * 0.25;
-    case 'TSG':
-      return 0.75 + roleDrawValue * level + (handCount <= 2 ? 0.25 : 0);
-    default:
-      return GOD_DEFS[godKey]?.levels?.some(levelDef => !/待设计/.test(levelDef?.desc || ''))
-        ? 0.25 + level * 0.2
-        : -0.8;
-  }
-}
-
-export function chooseAiGodEncounterAction(ci, godCard, players, forcedConvert = false) {
-  const actor = players?.[ci];
-  const godKey = godCard?.godKey;
-  if (!actor || !godKey) return 'discard';
-  const role = actor._nyaBorrow || actor.role;
-  const oldGodKey = actor.godName;
-  const oldLevel = actor.godLevel || 0;
-  const sanAfterConvert = actor.san - 1;
-  const hasCultist = (players || []).some(p => p?.role === ROLE_CULTIST && !p.isDead);
-  const convertSanPenalty = sanAfterConvert <= 0
-    ? 99
-    : sanAfterConvert <= 3
-      ? 2.2
-      : sanAfterConvert <= 6
-        ? (hasCultist && role !== ROLE_CULTIST ? 0.9 : 0.45)
-        : 0.15;
-
-  if (oldGodKey === godKey) return oldLevel < 3 ? 'upgrade' : 'discard';
-  if (forcedConvert) return 'worship';
-
-  const newScore = getAiGodPowerScore(godKey, ci, players, 1);
-  const keepHandScore = role === ROLE_CULTIST ? 1.35 + ((actor.godEncounters || 0) * 0.25) : -99;
-
-  if (!oldGodKey) {
-    const worshipScore = newScore - (actor.san <= 3 ? 0.9 : 0);
-    if (keepHandScore > worshipScore && keepHandScore >= 1.2) return 'hand';
-    return worshipScore >= 0.75 ? 'worship' : 'discard';
-  }
-
-  const oldScore = getAiGodPowerScore(oldGodKey, ci, players, Math.max(1, oldLevel));
-  const resetPenalty = Math.max(0, oldLevel - 1) * 0.75;
-  const convertScore = newScore - oldScore - resetPenalty - convertSanPenalty;
-  if (keepHandScore > convertScore && keepHandScore >= 1.3) return 'hand';
-  return convertScore >= 0.45 ? 'convert' : 'discard';
 }
 
 function appendGodPowerBlockedFeedback({ player, playerIdx, log, events, msgs, turnStartStage = null }) {
@@ -600,7 +466,7 @@ export function resolveGodEncounter(ci, godCard, P, D, Disc, gs, forcedConvert, 
     }
     if (godKey === 'SHU') {
       const count = GOD_DEFS.SHU.levels[(P[ci].godLevel || 1) - 1]?.offspringCount || 0;
-      if (opts?.deferShuTarget && count > 0) {
+      if ((opts.deferShuTarget || !opts.shuTarget) && count > 0) {
         statePatch = {
           ...statePatch,
           _deferredShuTarget: { chooserIdx: ci, count },
@@ -613,7 +479,8 @@ export function resolveGodEncounter(ci, godCard, P, D, Disc, gs, forcedConvert, 
         };
         return;
       }
-      const shuTargetIdx = _chooseAiShuTarget(ci, P);
+      if (!opts.shuTarget) return;
+      const shuTargetIdx = opts.shuTarget(ci, P);
       if (!canGodPowerAffect(P[shuTargetIdx])) return;
       const goatCards = Array.from({ length: count }, () => createBlackGoatYoungCard());
       P[shuTargetIdx].hand.push(...goatCards);
@@ -678,7 +545,8 @@ export function resolveGodEncounter(ci, godCard, P, D, Disc, gs, forcedConvert, 
       const extraMsgs = (abandoned.L || []).slice(abandonBaseLog.length); if (extraMsgs.length) msgs.push(...extraMsgs);
     });
   };
-  const action = opts.explicitAction ?? chooseAiGodEncounterAction(ci, godCard, P, forcedConvert);
+  const action = opts.explicitAction ?? opts.godAction?.(ci, godCard, P, forcedConvert);
+  if (action == null) throw new TypeError('Expected a god encounter choice');
   if (action === 'upgrade') {
     const playersBeforeFaithEstablished = copyPlayers(P);
     P[ci].godLevel++; P[ci].godZone.push({ ...godCard });
@@ -804,11 +672,7 @@ export function resolveGodEncounter(ci, godCard, P, D, Disc, gs, forcedConvert, 
   return { P, D, Disc, msgs, inspectionMeta, statePatch, discardedGod };
 }
 
-// Legacy policy adapter. Intent-driven human and server-AI callers pass their
-// validated semantic choice directly to the same settlement above.
-export function resolveGodEncounterForAI(...args) { return resolveGodEncounter(...args); }
-
-export function aiHandleGodCard(ci, godCard, P, D, Disc, L, gs, skipEffectMsg = false, forcedConvert = false, opts = {}) {
+export function applyDrawnGod(ci, godCard, P, D, Disc, L, gs, skipEffectMsg = false, forcedConvert = false, opts = {}) {
   const progress = getLatestGodEncounterProgress(P[ci], gs);
   const sanCost = progress.sanLoss;
   // 已揭晓的邪祀者遭遇邪神时免疫SAN损耗；未揭晓时照常结算
@@ -822,13 +686,13 @@ export function aiHandleGodCard(ci, godCard, P, D, Disc, L, gs, skipEffectMsg = 
     }
     L.push(effectMsg);
   }
-  const gres = resolveGodEncounterForAI(ci, godCard, P, D, Disc, gs, forcedConvert, opts);
+  const gres = resolveGodEncounter(ci, godCard, P, D, Disc, gs, forcedConvert, opts);
   P = gres.P; D = gres.D; Disc = gres.Disc;
   L.push(...gres.msgs);
   return { P, D, Disc, L, inspectionMeta: gres.inspectionMeta, statePatch: gres.statePatch, discardedGod: gres.discardedGod || null };
 }
 
-function handleCardDrawCore(ci, ps, deck, disc, isAI = false, gs = {}) {
+function handleCardDrawCore(ci, ps, deck, disc, decisions = null, gs = {}) {
   let P = copyPlayers(ps), D = [...deck], Disc = [...disc];
   // A fatal turn-opening effect can reach the outer skip boundary after this
   // helper. Do not remove a card or consume entropy for the dead drawer.
@@ -911,7 +775,7 @@ function handleCardDrawCore(ci, ps, deck, disc, isAI = false, gs = {}) {
     const cost = encounterProgress.sanLoss;
     const revealedCultist = isRevealedCultist(P[ci]);
 
-    if (isAI) {
+    if (decisions?.godAction) {
       let L2 = [];
       let inspectionMeta = makeInspectionMeta(gs);
       // 同步结算路径（如黏液额外摸到邪神牌）需要把这次遭遇产出的属性/检定事件
@@ -1019,9 +883,9 @@ function handleCardDrawCore(ci, ps, deck, disc, isAI = false, gs = {}) {
         };
       }
       // 同步结算路径（如黏液额外摸到邪神牌）必须把「遭遇邪神」已经产生的
-      // SAN 扣减与 SAN 检定元数据一并带入邪神抉择，否则 resolveGodEncounterForAI
+      // SAN 扣减与 SAN 检定元数据一并带入邪神抉择，否则 resolveGodEncounter
       // 会用空 inspectionMeta 覆盖掉它们，导致后续动画队列丢掉 SAN 扣减与检定翻牌。
-      const gr = aiHandleGodCard(ci, drawnCard, P, D, Disc, L2, { ...gs, ...inspectionMeta }, true);
+      const gr = applyDrawnGod(ci, drawnCard, P, D, Disc, L2, { ...gs, ...inspectionMeta }, true, false, decisions);
       P = gr.P; D = gr.D; Disc = gr.Disc;
       const mergedMeta = { ...inspectionMeta, ...(gr.inspectionMeta || {}), ...(gr.statePatch || {}) };
       // 本次遭遇产出的属性身份/检定事件序号 + 结构化的弃牌结果，供 startNextTurn
@@ -1124,7 +988,7 @@ function handleCardDrawCore(ci, ps, deck, disc, isAI = false, gs = {}) {
 
   // Forced trigger cards
   if (drawnCard.forced) {
-    const res = applyFx(drawnCard, ci, null, P, D, Disc, gs, false, [], isAI);
+    const res = applyFx(drawnCard, ci, null, P, D, Disc, gs, false, [], decisions?.effects);
     P = res.P; D = res.D; Disc = res.Disc;
     let income = null;
     res.statePatch = applyZoneCardIncome({ players: P, discard: Disc, card: drawnCard, drawerIdx: ci,
@@ -1149,12 +1013,12 @@ function handleCardDrawCore(ci, ps, deck, disc, isAI = false, gs = {}) {
       statePatch: { _visualEvents: [...(gs._visualEvents || []), income] } };
   }
 
-  // AI auto-decision
-  if (isAI) {
+  // The synchronous controller supplies a keep/discard decision on legacy draws.
+  if (decisions?.keepZone) {
     const keepOverride = consumeDebugForceKeepOverride(gs, ci);
     const blindZoneIdentity = shouldBlindZoneDecision(P, ci, drawnCard);
     if (blindZoneIdentity) P[ci].blindNextZoneDecision = false;
-    const keep = keepOverride === 'keep' ? true : keepOverride === 'discard' ? false : blindZoneIdentity ? ruleRandom() < 0.5 : aiShouldKeepZoneCard(drawnCard, ci, P, false, { discard: Disc, deck: D, gs });
+    const keep = keepOverride === 'keep' ? true : keepOverride === 'discard' ? false : decisions.keepZone({ blindZoneIdentity, drawnCard, ci, players: P, discard: Disc, deck: D, gs });
     if (!keep) {
       Disc.push(drawnCard);
       return { P, D, Disc, drawnCard, reshuffleLog, effectMsgs: [`${P[ci].name} 摸到 ${cardLogText(drawnCard, { alwaysShowName: true })}，评估后选择弃置`], needsDecision: false, _aiDrawnCard: drawnCard, discardedDrawnCard: true };
@@ -1182,7 +1046,7 @@ function handleCardDrawCore(ci, ps, deck, disc, isAI = false, gs = {}) {
       const dodgeEvent = createDiceResultVisualEvent({ mode: 'treasureDodge', actorIdx: ci, actorName: P[ci].name, d1, msgs: [dodgeLog] });
       effectGs = { ...effectGs, _visualEvents: [...(effectGs._visualEvents || []), dodgeEvent] };
       if (dodgeSuccess) {
-        const res = applyFx(drawnCard, ci, null, P, D, Disc, effectGs, true, [], isAI);
+        const res = applyFx(drawnCard, ci, null, P, D, Disc, effectGs, true, [], decisions?.effects);
         P = res.P; D = res.D; Disc = res.Disc;
         res.statePatch = applyZoneCardIncome({ players: P, discard: Disc, card: drawnCard, drawerIdx: ci, statePatch: res.statePatch });
         const effectMsgs = drawnCard.type === 'albinoCreature' ? [...res.msgs, dodgeLog] : [dodgeLog, ...res.msgs];
@@ -1192,7 +1056,7 @@ function handleCardDrawCore(ci, ps, deck, disc, isAI = false, gs = {}) {
     }
 
     // Apply effect for AI
-    const res = applyFx(drawnCard, ci, null, P, D, Disc, effectGs, false, [], isAI);
+    const res = applyFx(drawnCard, ci, null, P, D, Disc, effectGs, false, [], decisions?.effects);
     P = res.P; D = res.D; Disc = res.Disc;
     res.statePatch = applyZoneCardIncome({ players: P, discard: Disc, card: drawnCard, drawerIdx: ci, statePatch: res.statePatch });
     const keepLog = `${P[ci].name} 摸到 ${cardLogText(drawnCard, { alwaysShowName: true })}，选择保留，先结算效果`;
@@ -1203,7 +1067,7 @@ function handleCardDrawCore(ci, ps, deck, disc, isAI = false, gs = {}) {
   const blindZoneIdentity = shouldBlindZoneDecision(P, ci, drawnCard);
   if (playerKeepOverride === 'keep') {
     if (blindZoneIdentity) P[ci].blindNextZoneDecision = false;
-    const res = applyFx(drawnCard, ci, null, P, D, Disc, gs, false, [], isAI);
+    const res = applyFx(drawnCard, ci, null, P, D, Disc, gs, false, [], decisions?.effects);
     P = res.P; D = res.D; Disc = res.Disc;
     res.statePatch = applyZoneCardIncome({ players: P, discard: Disc, card: drawnCard, drawerIdx: ci, statePatch: res.statePatch });
     return { P, D, Disc, drawnCard, reshuffleLog, effectMsgs: [`${whoName} 选择保留 ${cardLogText(drawnCard, { alwaysShowName: true })}，先结算效果`, ...res.msgs], statePatch: res.statePatch, kept: true, needsDecision: false };
@@ -1218,7 +1082,7 @@ function handleCardDrawCore(ci, ps, deck, disc, isAI = false, gs = {}) {
   return { P, D, Disc, drawnCard: markBlindZoneCard(drawnCard, blindZoneIdentity), reshuffleLog, effectMsgs: [], needTarget: false, needsDecision: true, forcedKeep: false, blindZoneIdentity };
 }
 
-export function handleCardDraw(ci, ps, deck, disc, isAI = false, gs = {}) {
+export function handleCardDraw(ci, ps, deck, disc, decisions = null, gs = {}) {
   // The animation source belongs to this draw, not to the resulting global
   // reversal state. In particular, drawing "反转复原" turns the effect off but
   // still came from discard; the following normal draw must explicitly switch
@@ -1234,7 +1098,7 @@ export function handleCardDraw(ci, ps, deck, disc, isAI = false, gs = {}) {
   const sourcePile = reversalActive && disc.length > 0
     ? 'discard'
     : 'deck';
-  const result = handleCardDrawCore(ci, ps, deck, disc, isAI, drawGs);
+  const result = handleCardDrawCore(ci, ps, deck, disc, decisions, drawGs);
   const staleReversalPatch = gs?.geomagneticReversalActive && !reversalActive
     ? { geomagneticReversalActive: false }
     : null;
@@ -1248,12 +1112,8 @@ export function handleCardDraw(ci, ps, deck, disc, isAI = false, gs = {}) {
   };
 }
 
-export function aiDrawAndApply(ci, ps, deck, disc, gs = {}) {
-  return handleCardDraw(ci, ps, deck, disc, true, gs);
-}
-
-export function playerDrawCard(ps, deck, disc, ci = 0, gs = {}) {
-  return handleCardDraw(ci, ps, deck, disc, false, gs);
+export function playerDrawCard(ps, deck, disc, ci = 0, gs = {}, decisions = null) {
+  return handleCardDraw(ci, ps, deck, disc, decisions, gs);
 }
 
 // [PASSIVE_GOD_DERIVATIVE] 黑山羊幼仔回合开始伤害
@@ -1420,7 +1280,7 @@ function deriveGodEncounterDecisionState(statePatch, godChoiceAbilityData) {
 }
 
 // [ACTIVE_GOD] NYA 偷身份
-function turnStartEvent_NyaBorrow(P, next, L, gs, visualEvents = []) {
+function turnStartEvent_NyaBorrow(P, next, L, gs, visualEvents = [], borrowRole = null) {
   if (P[next].godName !== 'NYA' || P[next].godLevel < 1) return { shouldEnterPhase: false };
   if (hasGodPowerImmunity(P[next])) {
     const hasBorrowTarget = next === 0
@@ -1433,15 +1293,13 @@ function turnStartEvent_NyaBorrow(P, next, L, gs, visualEvents = []) {
   if (next === 0) {
     const deadOthers = P.filter((p, i) => i > 0 && p.isDead);
     if (deadOthers.length > 0) return { shouldEnterPhase: true, logMsg: '你的邪神之力「千人千貌」：可借用已死角色的身份' };
-  } else if (gs._isMP || gs._intentEngine) {
+  } else if (gs._isMP || gs._intentEngine || !borrowRole) {
     const deadOthers = P.filter((p, i) => i !== next && p.isDead);
     if (deadOthers.length > 0) return { shouldEnterPhase: true, logMsg: `${P[next].name} 的邪神之力「千人千貌」：可借用已死角色的身份` };
   } else {
     const deadPlayers = P.filter((p, i) => i > 0 && p.isDead && i !== next);
     if (deadPlayers.length) {
-      const aiRole = P[next].role;
-      let borrow = deadPlayers[0];
-      if (aiRole === ROLE_CULTIST) borrow = deadPlayers.find(p => p.role === ROLE_HUNTER) || deadPlayers[0];
+      const borrow = borrowRole(P[next], deadPlayers);
       const handLimit = 4 - (GOD_DEFS.NYA.levels[P[next].godLevel - 1].handPenalty);
       P[next] = { ...P[next], _nyaBorrow: borrow.role, _nyaHandLimit: handLimit };
       const msg = `${P[next].name}（NYA Lv.${P[next].godLevel}）千人千貌：本回合借用 [${borrow.role}]`;
@@ -1650,7 +1508,7 @@ function buildPendingZhuRevealState({
   };
 }
 
-export function continueTurnStartAfterDamageReaction(state) {
+export function continueTurnStartAfterDamageReaction(state, borrowRole = null) {
   if (!state?.abilityData) return state;
   const previousStatSeq = maxKnownStatEventSeq(state);
   const abilityData = state.abilityData;
@@ -1720,7 +1578,7 @@ export function continueTurnStartAfterDamageReaction(state) {
     zhuLight = turnStartEvent_ZhuLightRefresh(P, D, next, zhuLight);
   }
   const nya = pendingEventIds.has(TURN_START_EVENT.NYA_BORROW)
-    ? turnStartEvent_NyaBorrow(P, next, L, state, state._visualEvents || [])
+    ? turnStartEvent_NyaBorrow(P, next, L, state, state._visualEvents || [], borrowRole)
     : { shouldEnterPhase: false };
   if (nya.shouldEnterPhase) {
     return {
@@ -1751,12 +1609,13 @@ export function continueTurnStartAfterDamageReaction(state) {
 function resolveNextTurnState(gs, opts = {}) {
   const {
     isDebugMode = false,
-    allAi = false,
-    isAiControlled = null,
+    decisions = null,
+    otherSeats = null,
+    controlsSeat = null,
     skipCurrentEndTurnStage = false,
   } = opts;
-  const shouldUseAiController = (playerIndex) => (
-    allAi || (typeof isAiControlled === 'function' && !!isAiControlled(playerIndex, gs))
+  const usesController = (playerIndex) => (
+    !!controlsSeat?.(playerIndex, gs)
   );
   // Reset multiplyUsed at the start of every turn
   const inheritedTsgSlimeGrantEvents = (Array.isArray(gs._carryTsgSlimeGrantEvents) ? gs._carryTsgSlimeGrantEvents : [])
@@ -1932,7 +1791,7 @@ function resolveNextTurnState(gs, opts = {}) {
     const eventIndex = turnStartEvents.findIndex(event => event.id === eventId);
     return turnStartEvents.slice(eventIndex + 1).map(event => event.id);
   };
-  const isAiTurnOwner = (next !== 0 && !gs._isMP) || shouldUseAiController(next);
+  const isAiTurnOwner = (next !== 0 && !gs._isMP) || usesController(next);
   const buildTurnOpeningVisualMeta = ({ drawAborted = false, beforeDrawPlayers = null } = {}) => ({
     _turnStartLogs: turnStartLogs,
     _drawLogs: drawLogs,
@@ -2016,7 +1875,7 @@ function resolveNextTurnState(gs, opts = {}) {
   const pauseSlimeDrawForEffect = (result, events, beforeDrawPlayers) => {
     if (!hasEffectDecisionState(result.statePatch)) return null;
     const decision = deriveEffectDecisionState(result.statePatch, {
-      fallbackPhase: shouldUseAiController(next) ? 'AI_TURN' : 'ACTION',
+      fallbackPhase: usesController(next) ? 'AI_TURN' : 'ACTION',
       turnOwner: next,
       extraAbilityData: { fromTsathogguaSlime: true, continueTurnStartDraw: true, _turnOwner: next },
     });
@@ -2028,11 +1887,11 @@ function resolveNextTurnState(gs, opts = {}) {
       godTriggeredThisTurn: false, drawReveal: null, selectedCard: null, globalOnlySwapOwner,
       _playersBeforeThisDraw: beforeDrawPlayers, _preTurnPlayers: _P_beforeTurn,
       _drawnCard: result.drawnCard, _drawSourcePile: result.sourcePile,
-      _aiDrawnCard: shouldUseAiController(next) ? result.drawnCard : null,
+      _aiDrawnCard: usesController(next) ? result.drawnCard : null,
       _turnStartLogs: turnStartLogs, _drawLogs: drawLogs, _statLogs: statLogs,
     }, events);
   };
-  if (next === 0 && !shouldUseAiController(next)) {
+  if (next === 0 && !usesController(next)) {
     // Debug: 强制摸牌 - 玩家
     applyDebugForceDrawToTop(gs, next, D);
     // [ACTIVE_GOD] NYA 偷身份
@@ -2090,7 +1949,7 @@ function resolveNextTurnState(gs, opts = {}) {
       }
       const playersBeforeSlimeDraw = copyPlayers(P);
       const statEventsBeforeSlimeDraw = gs._statEvents || [];
-      const rSlime = playerDrawCard(P, D, Disc, 0, gs);
+      const rSlime = playerDrawCard(P, D, Disc, 0, gs, otherSeats);
       P = rSlime.P; D = rSlime.D; Disc = rSlime.Disc;
       // Every reveal draw re-evaluates its source. Effects such as geomagnetic
       // reversal/restoration produced by this draw must affect the very next
@@ -2165,7 +2024,7 @@ function resolveNextTurnState(gs, opts = {}) {
     }
     const playersBeforeFixedDraw = copyPlayers(P);
     const statEventsBeforeFixedDraw = gs._statEvents || [];
-    const res = playerDrawCard(P, D, Disc, 0, gs);
+    const res = playerDrawCard(P, D, Disc, 0, gs, otherSeats);
     P = res.P; D = res.D; Disc = res.Disc;
     // 多人游戏中记录玩家0摸牌信息到日志，让其他玩家可见（单机不需要，DRAW_REVEAL 时可见）
     if (res.reshuffleLog) drawLogs.push(res.reshuffleLog);
@@ -2299,7 +2158,7 @@ function resolveNextTurnState(gs, opts = {}) {
       return withMergedVisualEvents({ ...gs, zhuLight, players: P, deck: D, discard: Disc, log: L, currentTurn: 0, skillUsed: false, restUsed: false, huntAbandoned: [], godFromHandUsed: false, godTriggeredThisTurn: false, drawReveal: { card: res.drawnCard, msgs: res.effectMsgs, needsDecision: false, forcedKeep: false, drawerIdx: 0, drawerName: P[0].name, sourcePile: res.sourcePile }, selectedCard: null, globalOnlySwapOwner, _playersBeforeThisDraw: _P_beforeDraw, turn: newTurn, _turnKey: newTurnKey, _turnStartLogs: turnStartLogs, _drawLogs: drawLogs, _statLogs: statLogs, _preTurnPlayers: _P_beforeTurn, _drawSourcePile: res.sourcePile, ...(res.statePatch || {}), phase: decisionState.phase, abilityData: decisionState.abilityData }, turnDrawVisualEvents);
     }
     return withMergedVisualEvents({ ...gs, zhuLight, players: P, deck: D, discard: Disc, log: L, currentTurn: 0, skillUsed: false, restUsed: false, huntAbandoned: [], godFromHandUsed: false, godTriggeredThisTurn: false, phase: 'DRAW_REVEAL', drawReveal: { card: res.drawnCard, msgs: res.effectMsgs, needsDecision: !!res.needsDecision, forcedKeep: !!res.forcedKeep, drawerIdx: 0, drawerName: P[0].name, sourcePile: res.sourcePile }, selectedCard: null, abilityData: {}, globalOnlySwapOwner, _playersBeforeThisDraw: _P_beforeDraw, turn: newTurn, _turnKey: newTurnKey, _turnStartLogs: turnStartLogs, _drawLogs: drawLogs, _statLogs: statLogs, _preTurnPlayers: _P_beforeTurn, _drawSourcePile: res.sourcePile }, turnDrawVisualEvents);
-  } else if ((gs._isMP || gs._intentEngine) && !shouldUseAiController(next)) {
+  } else if (!decisions || ((gs._isMP || gs._intentEngine) && !usesController(next))) {
     // Multiplayer: next player is human — draw their card and enter DRAW_REVEAL
     // [ACTIVE_GOD] NYA 偷身份
     const nyaMp = turnStartEventIds.has(TURN_START_EVENT.NYA_BORROW)
@@ -2330,6 +2189,8 @@ function resolveNextTurnState(gs, opts = {}) {
         extra: { _isMP: gs._isMP },
       });
     }
+    // Intent-driven offline bots also draw through this decision path.
+    if (gs._intentEngine && !gs._isMP) applyDebugForceDrawToTop(gs, next, D);
     const _P_beforeMpDraw = copyPlayers(P);
     const turnDrawVisualEvents = [];
     while (true) {
@@ -2353,7 +2214,7 @@ function resolveNextTurnState(gs, opts = {}) {
       }
       const playersBeforeSlimeDraw = copyPlayers(P);
       const statEventsBeforeSlimeDraw = gs._statEvents || [];
-      const rSlime = playerDrawCard(P, D, Disc, next, gs);
+      const rSlime = playerDrawCard(P, D, Disc, next, gs, otherSeats);
       P = rSlime.P; D = rSlime.D; Disc = rSlime.Disc;
       if (rSlime.statePatch) gs = { ...gs, ...rSlime.statePatch };
       if (rSlime.drawnCard) {
@@ -2424,7 +2285,7 @@ function resolveNextTurnState(gs, opts = {}) {
     }
     const playersBeforeFixedDraw = copyPlayers(P);
     const statEventsBeforeFixedDraw = gs._statEvents || [];
-    const res = playerDrawCard(P, D, Disc, next, gs);
+    const res = playerDrawCard(P, D, Disc, next, gs, otherSeats);
     P = res.P; D = res.D; Disc = res.Disc;
     // 记录摸牌信息到日志（与单机AI摸牌保持一致：[key] 名称）
     if (res.reshuffleLog) drawLogs.push(res.reshuffleLog);
@@ -2481,7 +2342,7 @@ function resolveNextTurnState(gs, opts = {}) {
   } else {
     // [ACTIVE_GOD] NYA 偷身份（AI 自动处理）
     if (turnStartEventIds.has(TURN_START_EVENT.NYA_BORROW)) {
-      turnStartEvent_NyaBorrow(P, next, L, gs, visualEvents);
+      turnStartEvent_NyaBorrow(P, next, L, gs, visualEvents, decisions.borrowRole);
     }
     gs = enterTurnFlowStage(gs, TURN_FLOW_STAGE.DRAW);
     // 检查是否需要跳过摸牌
@@ -2536,7 +2397,7 @@ function resolveNextTurnState(gs, opts = {}) {
       }
       const playersBeforeSlimeDraw = copyPlayers(P);
       const statEventsBeforeSlimeDraw = gs._statEvents || [];
-      const rSlime = aiDrawAndApply(next, P, D, Disc, gs);
+      const rSlime = handleCardDraw(next, P, D, Disc, decisions, gs);
       P = rSlime.P; D = rSlime.D; Disc = rSlime.Disc;
       if (rSlime.statePatch) gs = { ...gs, ...rSlime.statePatch };
       if (rSlime.drawnCard) {
@@ -2616,7 +2477,7 @@ function resolveNextTurnState(gs, opts = {}) {
     });
     const playersBeforeFixedDraw = copyPlayers(P);
     const statEventsBeforeFixedDraw = gs._statEvents || [];
-    const res = aiDrawAndApply(next, P, D, Disc, { ...gs, deferAiGodChoice: true });
+    const res = handleCardDraw(next, P, D, Disc, decisions, { ...gs, deferAiGodChoice: true });
     gs.debugForceCardKeepPending = null;
     gs.debugForceCardKeepTarget = null;
     P = res.P; D = res.D; Disc = res.Disc;
@@ -2836,7 +2697,7 @@ export function markTerminalVisualEventBoundary(events = [], state = null) {
 // one-shot visual events instead of reconstructing them later in React.
 // Reconnect can restore a snapshot authored before the death-response guard.
 // Callers retain multiplayer authority checks; this only settles the rules.
-export function recoverDeadGodChoiceState(gs) {
+export function recoverDeadGodChoiceState(gs, opts = {}) {
   const pending = gs?.abilityData || {};
   const drawerIdx = gs?.phase === 'AI_GOD_CHOICE'
     ? pending.playerIndex ?? gs.currentTurn : pending.drawerIdx ?? gs?.currentTurn;
@@ -2864,7 +2725,7 @@ export function recoverDeadGodChoiceState(gs) {
     _visualEvents: markTerminalVisualEventBoundary(settled._visualEvents, settled) };
   if (!['ACTION', 'AI_TURN'].includes(settled.phase)) return settled;
   if (!settled.players?.[settled.currentTurn]?.isDead) return settled;
-  const livingTurn = startNextTurn(settled, { skipCurrentEndTurnStage: true });
+  const livingTurn = startNextTurn(settled, { ...opts, skipCurrentEndTurnStage: true });
   return { ...livingTurn,
     _visualEvents: mergeVisualEventLists(settled._visualEvents, livingTurn._visualEvents) };
 }

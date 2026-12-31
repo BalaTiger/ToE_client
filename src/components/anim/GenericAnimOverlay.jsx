@@ -1,5 +1,7 @@
 import React from 'react';
 import { ANIM_CFG } from './data';
+import './dice.css';
+import './story-scenes.css';
 import { DiceFace } from './DiceFace';
 import { EarthquakeOverlay } from './EarthquakeOverlay';
 import { CardFaceImage } from '../cards';
@@ -252,38 +254,26 @@ export function GenericAnimOverlay({ anim, exiting }) {
   );
 }
 
-// ── Dice Roll Animation ───────────────────────────────────────
+// Each result faces the camera. Adjacent faces follow a single physical
+// die, so opposite faces always add to seven throughout the tumble.
+const DIE_NEIGHBORS = [null, [2, 3], [6, 3], [2, 6], [2, 1], [1, 3], [2, 4]];
+
+function TumblingDie({ value, second }) {
+  if (!DIE_NEIGHBORS[value]) return null;
+  const [top, right] = DIE_NEIGHBORS[value];
+  return <div className="toe-die" data-second={second} aria-hidden="true">
+    <div className="toe-die-cube">
+      {[value, 7 - value, top, 7 - top, right, 7 - right].map(face => (
+        <div key={face}><DiceFace surface value={face} size="100%" /></div>
+      ))}
+    </div>
+  </div>;
+}
+
 export function DiceRollAnim({ anim, exiting }) {
   const { d1, d2, rollerName, dodgeSuccess } = anim;
-  const [frame, setFrame] = React.useState(0);
-  const [settled, setSettled] = React.useState(false);
-  const rollSignature = [
-    anim?.type,
-    anim?.diceMode || '',
-    anim?.d1 ?? '',
-    anim?.d2 ?? '',
-    anim?.rollerName || '',
-    anim?.dodgeSuccess ?? '',
-    anim?.negativeAvoided ?? '',
-    anim?._apophisTargetSeq ?? '',
-    anim?.moldySeq ?? '',
-  ].join('|');
-  React.useEffect(() => {
-    setSettled(false);
-    setFrame(0);
-    const FRAMES = 12; let i = 0;
-    const iv = setInterval(() => {
-      i++;
-      setFrame(f => f + 1);
-      if (i >= FRAMES) { clearInterval(iv); setSettled(true); }
-    }, 100);
-    return () => clearInterval(iv);
-  }, [rollSignature]);
-  const signatureSeed = Array.from(rollSignature).reduce((sum, char) => (sum + char.charCodeAt(0)) % 6, 0);
-  const face1 = settled ? d1 : (signatureSeed + frame * 5) % 6 + 1;
-  const face2 = settled ? d2 : (signatureSeed + frame * 3 + 2) % 6 + 1;
   const winner = Math.max(d1, d2);
-  const isDodgeRoll = d2 === 0;
+  const isDodgeRoll = !d2;
   const isApophisRoll = anim.diceMode === 'apophisNight';
   const isThrowStoneRoll = anim.diceMode === 'throwStone';
   const isMoldyFoodRoll = anim.diceMode === 'moldyFood';
@@ -297,88 +287,79 @@ export function DiceRollAnim({ anim, exiting }) {
       animation: exiting ? 'animFadeOut 0.18s ease-in forwards' : 'animFadeIn 0.12s ease-out forwards',
     }}>
       <div style={{ position: 'absolute', inset: 0, boxShadow: 'inset 0 0 120px #c8a96e22', pointerEvents: 'none' }} />
-      <div className="toe-dice-label" style={{ fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)", color: '#b89858', fontSize: 11, letterSpacing: 4, marginBottom: 18, textTransform: 'uppercase' }}>
+      <div className="toe-dice-label">
         {rollerName || '？'} {isApophisRoll ? '在黑夜中掷骰' : isThrowStoneRoll ? '投掷石块' : isMoldyFoodRoll ? '品尝霉变食物' : isDodgeRoll ? '掷骰子' : '选择休息'}
       </div>
-      <div className="toe-dice-tray" style={{ display: 'flex', gap: 36, marginBottom: 20 }}>
-        {[face1, ...(!isDodgeRoll ? [face2] : [])].map((face, i) => (
-          <div key={i} style={{
-            fontSize: 88, lineHeight: 1,
-            color: '#c8a96e',
-            textShadow: settled ? '0 0 30px #c8a96e88, 0 0 60px #8a6030' : '0 0 10px #c8a96e44',
-            filter: settled ? 'drop-shadow(0 4px 10px #c8a96e55)' : 'drop-shadow(0 6px 8px #000)',
-            animation: settled ? 'animPop 0.3s ease-out' : '',
-            transition: 'text-shadow 0.3s, filter 0.3s',
-          }}><DiceFace value={face} /></div>
-        ))}
+      <div className="toe-dice-tray">
+        <TumblingDie value={d1} second={false} />
+        {!isDodgeRoll && <TumblingDie value={d2} second />}
       </div>
-      {settled && (
-        <div className="toe-dice-result" style={{ animation: 'animFadeIn 0.3s ease-out' }}>
-          {anim.publicOnly ? (
-            <div style={{ color: '#c8a96e', fontSize: 18, textAlign: 'center' }}>掷出 {d1} 点</div>
-          ) : isApophisRoll ? (
-            <>
-              <div style={{
-                fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)", fontSize: 13, color: apophisSuccess ? '#c8a96e' : '#e08888', letterSpacing: 3,
-                textAlign: 'center', marginBottom: 6,
-              }}>
-                {apophisSuccess ? '成功命中目标' : `${rollerName || '你'}在一片黑暗中丢失了目标……`}
-              </div>
-              <div style={{ fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)", fontStyle: 'normal', color: '#8a6a9a', fontSize: 12, textAlign: 'center', letterSpacing: 1 }}>
-                掷出 {d1} 点，{apophisSuccess ? '目标未偏移' : '目标偏移'}
-              </div>
-            </>
-          ) : isThrowStoneRoll ? (
-            <>
-              <div style={{
-                fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)", fontSize: 13, color: '#c8a96e', letterSpacing: 3,
-                textAlign: 'center', marginBottom: 6,
-              }}>
-                掷出 <span style={{ color: '#e8c87a', fontSize: 18, fontWeight: 700 }}>{d1}</span> 点
-              </div>
-              <div style={{ fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)", fontStyle: 'normal', color: '#b89858', fontSize: 12, textAlign: 'center', letterSpacing: 1 }}>
-                石块飞向未知方向…
-              </div>
-            </>
-          ) : isMoldyFoodRoll ? (
-            <>
-              <div style={{
-                fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)", fontSize: 13, color: moldyEven ? '#4ade80' : '#e08888', letterSpacing: 3,
-                textAlign: 'center', marginBottom: 6,
-              }}>
-                {moldyEven ? '双数！食物尚可食用' : moldyNegativeAvoided ? '单数！负面效果已规避' : '单数！食物已经腐坏'}
-              </div>
-              <div style={{ fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)", fontStyle: 'normal', color: '#b89858', fontSize: 12, textAlign: 'center', letterSpacing: 1 }}>
-                掷出 {d1} 点，{moldyEven ? '恢复 2 HP' : moldyNegativeAvoided ? '没有负面效果发生' : '失去 1 HP 且下回合不能摸牌'}
-              </div>
-            </>
-          ) : isDodgeRoll ? (
-            <>
-              <div style={{
-                fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)", fontSize: 13, color: dodgeSuccess ? '#4ade80' : '#e08888', letterSpacing: 3,
-                textAlign: 'center', marginBottom: 6,
-              }}>
-                {dodgeSuccess ? '成功规避负面效果！' : '未能规避，触发负面效果！'}
-              </div>
-              <div style={{ fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)", fontStyle: 'normal', color: '#6a9a6a', fontSize: 12, textAlign: 'center', letterSpacing: 1 }}>
-                掷出 {d1} 点，{d1 >= 4 ? '规避成功' : '规避失败'}
-              </div>
-            </>
-          ) : (
-            <>
-              <div style={{
-                fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)", fontSize: 13, color: '#c8a96e', letterSpacing: 3,
-                textAlign: 'center', marginBottom: 6,
-              }}>
-                取最大值 <span style={{ color: '#4ade80', fontSize: 18, fontWeight: 700 }}>{winner}</span>
-              </div>
-              <div style={{ fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)", fontStyle: 'normal', color: '#6a9a6a', fontSize: 12, textAlign: 'center', letterSpacing: 1 }}>
-                回复 {winner} HP，翻面休息中…
-              </div>
-            </>
-          )}
-        </div>
-      )}
+      <div className="toe-dice-result" role="status">
+        {!isDodgeRoll && !anim.publicOnly && <span className="toe-dice-values">掷出 {d1}、{d2} 点</span>}
+        {anim.publicOnly ? (
+          <div style={{ color: '#c8a96e', fontSize: 18, textAlign: 'center' }}>掷出 {d1}{!isDodgeRoll && '、' + d2} 点</div>
+        ) : isApophisRoll ? (
+          <>
+            <div style={{
+              fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)", fontSize: 16, color: apophisSuccess ? '#c8a96e' : '#e08888', letterSpacing: 3,
+              textAlign: 'center', marginBottom: 6,
+            }}>
+              {apophisSuccess ? '成功命中目标' : `${rollerName || '你'}在一片黑暗中丢失了目标……`}
+            </div>
+            <div style={{ fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)", fontStyle: 'normal', color: '#bdacc9', fontSize: 14, textAlign: 'center', letterSpacing: 1 }}>
+              掷出 {d1} 点，{apophisSuccess ? '目标未偏移' : '目标偏移'}
+            </div>
+          </>
+        ) : isThrowStoneRoll ? (
+          <>
+            <div style={{
+              fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)", fontSize: 16, color: '#c8a96e', letterSpacing: 3,
+              textAlign: 'center', marginBottom: 6,
+            }}>
+              掷出 <span style={{ color: '#e8c87a', fontSize: 18, fontWeight: 700 }}>{d1}</span> 点
+            </div>
+            <div style={{ fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)", fontStyle: 'normal', color: '#cfb683', fontSize: 14, textAlign: 'center', letterSpacing: 1 }}>
+              石块飞向未知方向…
+            </div>
+          </>
+        ) : isMoldyFoodRoll ? (
+          <>
+            <div style={{
+              fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)", fontSize: 16, color: moldyEven ? '#9cd5aa' : '#e08888', letterSpacing: 3,
+              textAlign: 'center', marginBottom: 6,
+            }}>
+              {moldyEven ? '双数！食物尚可食用' : moldyNegativeAvoided ? '单数！负面效果已规避' : '单数！食物已经腐坏'}
+            </div>
+            <div style={{ fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)", fontStyle: 'normal', color: '#cfb683', fontSize: 14, textAlign: 'center', letterSpacing: 1 }}>
+              掷出 {d1} 点，{moldyEven ? '恢复 2 HP' : moldyNegativeAvoided ? '没有负面效果发生' : '失去 1 HP 且下回合不能摸牌'}
+            </div>
+          </>
+        ) : isDodgeRoll ? (
+          <>
+            <div style={{
+              fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)", fontSize: 16, color: dodgeSuccess ? '#9cd5aa' : '#e08888', letterSpacing: 3,
+              textAlign: 'center', marginBottom: 6,
+            }}>
+              {dodgeSuccess ? '成功规避负面效果！' : '未能规避，触发负面效果！'}
+            </div>
+            <div style={{ fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)", fontStyle: 'normal', color: '#b2c8b1', fontSize: 14, textAlign: 'center', letterSpacing: 1 }}>
+              掷出 {d1} 点
+            </div>
+          </>
+        ) : (
+          <>
+            <div style={{
+              fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)", fontSize: 16, color: '#c8a96e', letterSpacing: 3,
+              textAlign: 'center', marginBottom: 6,
+            }}>
+              取最大值 <span style={{ color: '#9cd5aa', fontSize: 18, fontWeight: 700 }}>{winner}</span>
+            </div>
+            <div style={{ fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)", fontStyle: 'normal', color: '#b2c8b1', fontSize: 14, textAlign: 'center', letterSpacing: 1 }}>
+              回复 {winner} HP，翻面休息中…
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -386,43 +367,9 @@ export function DiceRollAnim({ anim, exiting }) {
 export function YourTurnAnim({ name, local = false }) {
   const isLocal = local || !name || name === '你';
   const text = isLocal ? '你的回合' : `${name}的回合`;
-  const col = isLocal ? '#e8c87a' : '#c8a0e8';
-  const glow = isLocal ? '#c8a96e99' : '#a080d099';
-  const glow2 = isLocal ? '#c8a96e44' : '#a080d044';
-  const veil = isLocal ? 'rgba(42, 30, 12, 0.42)' : 'rgba(32, 18, 48, 0.42)';
-  const veilCore = isLocal ? 'rgba(200, 169, 110, 0.16)' : 'rgba(160, 128, 208, 0.16)';
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 2500, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
-      <div style={{
-        position: 'absolute',
-        width: 'min(76vw, 1040px)',
-        height: 'clamp(72px, 8.8vh, 152px)',
-        background: `radial-gradient(ellipse at center, ${veilCore} 0%, ${veil} 38%, rgba(0,0,0,0.18) 58%, transparent 78%)`,
-        WebkitMaskImage: 'linear-gradient(90deg, transparent 0%, #000 18%, #000 82%, transparent 100%)',
-        maskImage: 'linear-gradient(90deg, transparent 0%, #000 18%, #000 82%, transparent 100%)',
-        filter: 'blur(10px)',
-        animation: 'yourTurnFade 2.0s ease-in-out forwards',
-      }} />
-      <div style={{
-        position: 'relative',
-        maxWidth: '90vw',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        animation: 'yourTurnFade 2.0s ease-in-out forwards',
-      }}>
-        <span className="toe-turn-title" style={{
-          display: 'block',
-          fontFamily: "var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)",
-          fontSize: 'clamp(32px, min(4.6vh, 11vw), 72px)',
-          fontWeight: 700,
-          letterSpacing: 'clamp(1px, 0.12em, 7px)',
-          color: col,
-          textShadow: '0 2px 10px rgba(0,0,0,0.86)',
-          filter: `drop-shadow(0 0 8px ${glow}) drop-shadow(0 0 16px ${glow2})`,
-          whiteSpace: 'nowrap',
-        }}>{text}</span>
-      </div>
+    <div className="toe-turn-banner" data-local={isLocal}>
+      <span className="toe-turn-title">{text}</span>
     </div>
   );
 }

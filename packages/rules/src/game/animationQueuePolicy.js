@@ -1,4 +1,4 @@
-import { getAiActionQueueCoverage } from './aiTurnPresentation.js';
+import { getActionQueueCoverage } from './actionReplayCoverage.js';
 import {
   ANIMATION_QUEUE_AUTHORITY,
   getAnimationQueueVisualEventIds,
@@ -65,7 +65,7 @@ export function strictActionQueueMeta(
       console.warn(`[${context}] unowned visual event journal entries`, { orphanEventIds });
     }
   }
-  const coverage = getAiActionQueueCoverage(
+  const coverage = getActionQueueCoverage(
     state,
     queue,
     steps => getVisualEventIdsCoveredByAnimationQueue(state, steps),

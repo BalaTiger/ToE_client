@@ -152,8 +152,5 @@ export function buildTargetContinuationState({
     } : {}),
   };
 
-  // Target selection and a resumed draw can settle in one authority command.
-  // Keep its stat journal until compactAuthorityState publishes the command.
-  return clearTurnAnim ? withClearedTurnAnimFields(nextState,
-    nextState._intentEngine ? { _statEvents: nextState._statEvents || [] } : {}) : nextState;
+  return clearTurnAnim ? withClearedTurnAnimFields(nextState) : nextState;
 }

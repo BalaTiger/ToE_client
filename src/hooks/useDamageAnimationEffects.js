@@ -1,15 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { _getZoomCompensatedRect } from '../utils/dom';
 import { captureDeathPanelSnapshot, DEATH_SNAPSHOT_TIMEOUT_MS } from '../utils/deathPanelSnapshot';
+import { impactTime, playPanelImpacts } from '../components/anim/panelImpact';
 import { useTimerSet } from './useTimerSet';
 
 const PETRIFY_PANEL_CLEAR_MS = 3800;
 
 export function useDamageAnimationEffects({ anim, paused = false, onGuillotineReady, playHpDamageSound, playSanDamageSound, playHpRecoverSound, playSanRecoverSound, playGuillotineDeathSound, playPetrifyDeathSound }) {
-  const [hitIndices, setHitIndices] = useState([]);
-  const [knifeTargets, setKnifeTargets] = useState([]);
-  const [sanHitIndices, setSanHitIndices] = useState([]);
-  const [sanTargets, setSanTargets] = useState([]);
+  const localEffects = useRef([]);
+  const damageSound = useRef(null);
+  useEffect(() => {
+    const animations = playPanelImpacts(anim, window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    localEffects.current = animations;
+    return () => animations.forEach(animation => animation.cancel());
+  }, [anim]);
+  useEffect(() => {
+    for (const animation of localEffects.current) {
+      if (paused && animation.playState === 'running') animation.pause();
+      else if (!paused && animation.playState === 'paused') animation.play();
+    }
+  }, [anim, paused]);
+
+  const [damage, setDamage] = useState(null);
   const [guillotineTargets, setGuillotineTargets] = useState([]);
   const [petrifyTargets, setPetrifyTargets] = useState([]);
   const [hpHealIndices, setHpHealIndices] = useState([]);
@@ -24,10 +36,7 @@ export function useDamageAnimationEffects({ anim, paused = false, onGuillotineRe
     deathCaptureAbortRef.current = null;
     guillotineStartedRef.current = null;
     clearTimers();
-    setHitIndices([]);
-    setKnifeTargets([]);
-    setSanHitIndices([]);
-    setSanTargets([]);
+    setDamage(null);
     setGuillotineTargets([]);
     setPetrifyTargets([]);
     setHpHealIndices([]);
@@ -59,54 +68,30 @@ export function useDamageAnimationEffects({ anim, paused = false, onGuillotineRe
       return cleanupRaf;
     }
 
-    if (anim.type === 'HP_DAMAGE' && anim.hitIndices?.length) {
-      playHpDamageSound();
+    if (['HP_DAMAGE', 'SAN_DAMAGE'].includes(anim.type) && anim.hitIndices?.length) {
+      const hp = anim.type === 'HP_DAMAGE';
+      const impact = impactTime(anim);
+      const started = performance.now();
+      const playDamage = hp ? playHpDamageSound : playSanDamageSound;
+      const cue = playDamage?.({ impactDelayMs: impact });
+      damageSound.current = cue;
       schedule(() => {
-        const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-        const pts = anim.hitIndices.map((pi, idx) => {
-          const el = document.querySelector(`[data-pid="${pi}"]`);
-          if (el) {
-            const r = _getZoomCompensatedRect(el);
-            return { pi, cx: r.left + r.width / 2, cy: r.top + r.height / 2, animKey: `${stamp}-${pi}-${idx}` };
-          }
-          return { pi, cx: window.innerWidth / 2, cy: window.innerHeight * 0.3, animKey: `${stamp}-${pi}-${idx}` };
+        const impactMs = localEffects.current.length ? impact : Math.max(0, impact - (performance.now() - started));
+        const pts = anim.hitIndices.flatMap(pi => {
+          const panel = document.querySelector(`[data-death-panel="${pi}"]`);
+          if (!panel) return [];
+          const anchor = panel.querySelector('.toe-coastal-portrait img') || panel;
+          const r = _getZoomCompensatedRect(anchor);
+          return [{ pi, cx: r.left + r.width / 2, cy: r.top + r.height / 2, impactMs,
+            size: Math.min(180, Math.max(84, r.width * 2.1)), animKey: `${anim._playbackId ?? started}-${pi}` }];
         });
-        setHitIndices(anim.hitIndices);
-        setKnifeTargets(pts);
-      });
-      return cleanupRaf;
-    }
-
-    if (anim.type === 'SAN_DAMAGE' && anim.hitIndices?.length) {
-      const cancelSanDamageSound = playSanDamageSound?.({ impactDelayMs: anim.impactAtMs ?? 460 });
-      schedule(() => {
-        const srcEl = document.querySelector('[data-pid="0"]');
-        const srcR = srcEl
-          ? _getZoomCompensatedRect(srcEl)
-          : { left: window.innerWidth * 0.5, top: window.innerHeight * 0.7, width: 0, height: 0 };
-        const srcX = srcR.left + srcR.width / 2;
-        const srcY = srcR.top + srcR.height / 2;
-        const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-        const pts = anim.hitIndices.map((pi, idx) => {
-          const el = document.querySelector(`[data-pid="${pi}"]`);
-          if (el) {
-            const r = _getZoomCompensatedRect(el);
-            const cx = r.left + r.width / 2;
-            const cy = r.top + r.height / 2;
-            const ox = ((pi * 17 + 5) % 22) - 11;
-            const oy = ((pi * 13 + 7) % 16) - 8;
-            return { pi, cx, cy, startX: srcX + ox, startY: srcY + oy, animKey: `${stamp}-${pi}-${idx}` };
-          }
-          return { pi, cx: window.innerWidth / 2, cy: window.innerHeight * 0.3, startX: srcX, startY: srcY, animKey: `${stamp}-${pi}-${idx}` };
-        });
-        setSanHitIndices(anim.hitIndices);
-        setSanTargets(pts);
-        addTimer(() => setSanHitIndices([]), 850);
-        addTimer(() => setSanTargets([]), 900);
+        setDamage({ anim, targets: pts });
       });
       return () => {
         cleanupRaf();
-        cancelSanDamageSound?.();
+        damageSound.current = null;
+        if (typeof cue === 'function') cue();
+        else cue?.cancel?.();
       };
     }
 
@@ -181,6 +166,23 @@ export function useDamageAnimationEffects({ anim, paused = false, onGuillotineRe
   }, [anim, playHpDamageSound, playSanDamageSound, playHpRecoverSound, playSanRecoverSound, playPetrifyDeathSound, addTimer, clearDamageAnimations]);
 
   useEffect(() => {
+    damageSound.current?.setPaused?.(paused);
+  }, [anim, paused, playHpDamageSound, playSanDamageSound]);
+
+  useEffect(() => {
+    // Portals mount after two layout frames. Seek their CSS effects to the
+    // actual WAAPI timeline, including any pause, instead of guessing the lag.
+    const track = localEffects.current[0];
+    if (!damage || damage.anim !== anim || !track) return;
+    const kind = anim.type === 'HP_DAMAGE' ? 'hp' : 'san';
+    const overlay = document.querySelector(`[data-stat-effect="${kind}"]`);
+    for (const effect of overlay?.getAnimations?.({ subtree: true }) ?? []) {
+      if (track.startTime != null && track.playState === 'running') effect.startTime = track.startTime;
+      else if (track.currentTime != null) effect.currentTime = track.currentTime;
+    }
+  }, [damage, anim]);
+
+  useEffect(() => {
     if (anim?.type !== 'GUILLOTINE' || preparedGuillotine?.anim !== anim || paused) return;
     if (guillotineStartedRef.current === anim || preparedGuillotine.signal.aborted) return;
     // The panel stays visible during capture. Start the cut, sound and queue
@@ -199,11 +201,15 @@ export function useDamageAnimationEffects({ anim, paused = false, onGuillotineRe
     return () => cancelAnimationFrame(frame);
   }, [anim, preparedGuillotine, paused, playGuillotineDeathSound, onGuillotineReady]);
 
+  // The queue can advance directly to another hit without an idle render.
+  // Never reuse the previous step's positions or tint during measurement.
+  const hp = damage?.anim === anim && anim?.type === 'HP_DAMAGE';
+  const san = damage?.anim === anim && anim?.type === 'SAN_DAMAGE';
   return {
-    hitIndices,
-    knifeTargets,
-    sanHitIndices,
-    sanTargets,
+    hitIndices: hp ? anim.hitIndices : [],
+    knifeTargets: hp ? damage.targets : [],
+    sanHitIndices: san ? anim.hitIndices : [],
+    sanTargets: san ? damage.targets : [],
     guillotineTargets,
     petrifyTargets,
     hpHealIndices,

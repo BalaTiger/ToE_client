@@ -11,11 +11,13 @@ const freeze = value => {
 export class OfflineSession {
   #record; #snapshot; #listeners = new Set(); #lastClockSave = 0; #pausedAt = null; #pausedMs = 0;
   #manualPaused = false; #presentationBusy = false;
-  constructor({ record, seed, id, now = Date.now, storage = null, onSaveError = () => {}, expansionKey, selectedRole, roleCounts, freshStart = !record } = {}) {
+  constructor({ record, seed, id, now = Date.now, storage = null, onSaveError = () => {}, expansionKey, selectedRole, roleCounts,
+    debugDraw, guideMode = 'default', freshStart = !record } = {}) {
     this.freshStart = freshStart;
+    this.guideMode = record ? 'default' : guideMode;
     this.wallNow = now; this.now = () => (this.#pausedAt ?? this.wallNow()) - this.#pausedMs;
     this.storage = storage; this.onSaveError = onSaveError;
-    this.#record = record ? structuredClone(record) : createOfflineRecord({ id, seed, now: this.now(), expansionKey, selectedRole, roleCounts });
+    this.#record = record ? structuredClone(record) : createOfflineRecord({ id, seed, now: this.now(), expansionKey, selectedRole, roleCounts, debugDraw });
     if (this.#record.houndsClock) this.#record.houndsClock.lastAt = this.now();
     encodeOfflineSave(this.#record); this.#publish();
   }

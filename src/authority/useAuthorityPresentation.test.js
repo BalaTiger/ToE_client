@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAuthorityPresentation } from './useAuthorityPresentation';
+import { createAuthorityPresentation } from './presentation/model';
 
 const harness = vi.hoisted(() => ({ slots: [], cursor: 0, pending: [], dirty: false }));
 vi.mock('react', () => {
@@ -73,6 +74,33 @@ beforeEach(() => {
 afterEach(() => { harness.slots.forEach(slot => slot?.cleanup?.()); vi.useRealTimers(); });
 
 describe('authority original queue drain', () => {
+  it.each([true, false])('allows exactly one early finish of the visible local area card (offline=%s)', offline => {
+    const hook = mount(input(0));
+    const card = { id: 'visible-card', key: 'A2', name: '公开区域牌', isZone: true };
+    const view = { ...input(1).view, version: 2, phase: 'DRAW_REVEAL', currentSeat: 0,
+      draw: { owner: 0, card }, decision: { id: 'choice', actions: [{ type: 'draw.keep' }, { type: 'draw.discard' }] },
+      events: [{ id: 'draw', type: 'cardRevealed', seat: 0, reason: 'draw', card }] };
+    hook.flush({ view, model: createAuthorityPresentation(view, { offline }) });
+    for (let i = 0; hook.current.anim?.type !== 'DRAW_CARD' && i < 8; i++) hook.nextTimer();
+    const { anim, canFinishRevealEarly, finishRevealEarly } = hook.current;
+    expect(canFinishRevealEarly).toBe(true);
+    expect(finishRevealEarly(anim._playbackId)).toBe(true);
+    expect(finishRevealEarly(anim._playbackId)).toBe(false);
+    hook.flush();
+    expect(hook.current.busy).toBe(false);
+    expect(hook.current.gs.drawReveal.card.id).toBe(card.id);
+    expect(hook.current.visibleLog).toHaveLength(1);
+    const next = input(2, [...view.events,
+      { id: 'keep', type: 'cardRevealed', seat: 0, reason: 'keep', card },
+      { id: 'income', type: 'cardIncomeCommitted', seat: 0, source: 'reveal', destination: 'hand', card }]);
+    next.model.gs.players[0].hand = [card];
+    hook.flush(next);
+    const flight = hook.current.anim.incomeFlight;
+    expect(flight).toMatchObject({ cards: [card], dest: 'player' });
+    for (let i = 0; hook.current.anim?.type !== 'CARD_TRANSFER' && i < 4; i++) hook.nextTimer();
+    expect(hook.current.anim.type).toBe('CARD_TRANSFER');
+    expect(hook.current.anim.incomeFlight).toBe(flight);
+  });
   it.each(['peeks', 'privateReveals', 'litDeck'])('plays new damage before ACK when the next revision expires %s', grant => {
     const session = { presentationReady: vi.fn().mockResolvedValue({ ok: true }) };
     const initial = { ...input(0), session };

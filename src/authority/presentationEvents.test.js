@@ -5,6 +5,7 @@ import { useAnimationQueue } from '../hooks/useAnimationQueue';
 import { prepareAnimQueueLogs } from '../game/animLogs';
 import { assertPreparedAnimationTransaction } from '../game/animationTransaction';
 import { prepareAnimationQueueSteps } from '../game/animationStepSchema';
+import { ANIM_STEP_GAP } from '../components/anim/constants';
 
 vi.mock('react', () => ({
   useRef: value => ({ current: value }), useState: value => [value, vi.fn()],
@@ -52,6 +53,23 @@ describe('safe authority events to original animation queue', () => {
     const keep = createAuthorityAnimationTransaction([{ id: 'keep', type: 'cardRevealed', seat: 1, card, reason: 'keep' }], model);
     expect(keep.queue.map(step => step.type)).toEqual(['TURN_BOUNDARY_PAUSE']);
     expect(keep.queue[0].msgs[0]).toContain('保留');
+  });
+
+  it('bridges the keep log to the matching hand receipt without moving the hand commit', () => {
+    const card = { id: 'area', name: '石化配方' };
+    const keep = { id: 'keep', type: 'cardRevealed', seat: 1, card, reason: 'keep' };
+    const income = { id: 'income', type: 'cardIncomeCommitted', seat: 1, card: { ...card }, source: 'reveal', destination: 'hand' };
+    const { queue } = createAuthorityAnimationTransaction([keep, income], model);
+    expect(queue.map(step => step.visualEventId)).toEqual(['keep', 'income']);
+    expect(queue[0].incomeFlight).toBe(queue[1].incomeFlight);
+    expect(queue[0].incomeFlight).toMatchObject({ cards: [card], sourceAnchor: 'reveal', dest: 'player',
+      toPid: 0, flightDurationMs: ANIM_STEP_GAP + queue[1].visualTimeline[0].atMs });
+    expect(queue[0].visualTimeline).toBeUndefined();
+    expect(queue[1].visualTimeline[0].patch.players[0].hand).toEqual([card]);
+    for (const events of [[keep], [keep, loss, income], [keep, { ...income, seat: 0 }],
+      [keep, { ...income, card: { id: 'different' } }], [keep, { ...income, destination: 'discard' }]]) {
+      expect(createAuthorityAnimationTransaction(events, model).queue.some(step => step.incomeFlight)).toBe(false);
+    }
   });
 
   it('plays inspection, hidden income and immortality from explicit safe event facts', () => {

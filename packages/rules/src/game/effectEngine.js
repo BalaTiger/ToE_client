@@ -1,8 +1,6 @@
 import { ruleNow } from '../runtime.js';
 import { ruleRandom } from '../runtime.js';
-import { chooseAiTortoiseKey, getTortoiseSelectableKeys, matchesTortoiseKey } from './aiPublicChoices.js';
-import { chooseAiStoneCardIndex } from './aiStoneChoice.js';
-import { resolveSameAbyssState } from './sameAbyssResolution.js';
+import { getTortoiseSelectableKeys, matchesTortoiseKey } from './publicCardRules.js';
 import { deriveEffectDecisionState } from './effectStatePatch.js';
 import { appendDecisionContinuation, createDecisionContinuation } from './decisionContinuations.js';
 import { buildTargetContinuationAbilityData } from './targetContinuation.js';
@@ -720,7 +718,7 @@ export function applyInspectionForSanLoss(targetIndex, newSan, startIndex, P, D,
 //  APPLY EFFECTS
 // ══════════════════════════════════════════════════════════════
 
-export function applyFx(card, ci, ti, ps, deck, disc, gs, avoidNegative = false, avoidNegativeFor = [], isAI = false) {
+export function applyFx(card, ci, ti, ps, deck, disc, gs, avoidNegative = false, avoidNegativeFor = [], decisions = null) {
   let P = copyPlayers(ps), D = [...deck], Disc = [...disc], msgs = [];
   const beforePlayers = copyPlayers(P);
   const initialDiscard = [...Disc];
@@ -811,12 +809,12 @@ export function applyFx(card, ci, ti, ps, deck, disc, gs, avoidNegative = false,
   };
   const dealHP = (i, v) => hurtHP(i, v + dmgBonus);
   const dealSAN = (i, v) => hurtSAN(i, v + dmgBonus);
-  const randDiscard = (i, count = 1) => {
+  const randDiscard = (i, count = 1, selectIndex = null) => {
     const discardEvents = [];
     if (i == null || !P[i] || (avoidNegative && i === ci) || avoidNegativeFor.includes(i)) return discardEvents;
     for (let n = 0; n < count; n++) {
       if (P[i].hand.length) {
-        const x = 0 | ruleRandom() * P[i].hand.length;
+        const x = selectIndex ? selectIndex(P[i].hand) : 0 | ruleRandom() * P[i].hand.length;
         const c = P[i].hand.splice(x, 1)[0];
         // 黑山羊幼仔被弃置时销毁，不进入弃牌堆
         if (isVanishingDerivedCard(c)) {
@@ -1248,13 +1246,12 @@ export function applyFx(card, ci, ti, ps, deck, disc, gs, avoidNegative = false,
         return;
       }
       msgs.push(`${actor.name} 解读石刻，翻开了牌堆顶的 ${revealedCards.length} 张牌`);
-      if (isAI) {
-        const chosenIndex = chooseAiStoneCardIndex({
+      if (decisions?.stone) {
+        const { chosenIndex, topCards, bottomCards } = decisions.stone({
           state: { ...gs, ...statePatch, players: P, deck: D, discard: Disc },
           actorIdx: ci, cards: revealedCards,
         });
         const chosen = { card: revealedCards[chosenIndex] };
-        const remaining = revealedCards.filter(c => c.id !== chosen.card.id);
         P[ci].hand.push(chosen.card);
         msgs.push(`【解读石刻】${actor.name} 选择了 ${cardLogText(chosen.card, { alwaysShowName: true })} 收入手牌`);
         statePatch = { ...statePatch, ...appendPublicCardGainTriggers({ ...gs, ...statePatch }, P, ci, chosen.card) };
@@ -1263,10 +1260,6 @@ export function applyFx(card, ci, ti, ps, deck, disc, gs, avoidNegative = false,
           hurtSAN(ci, 1);
           settlePendingDamages('eager');
         }
-        // 剩余牌：AI 简单策略——非收入牌一半放牌堆顶，一半放牌堆底
-        const mid = Math.ceil(remaining.length / 2);
-        const topCards = remaining.slice(0, mid);
-        const bottomCards = remaining.slice(mid);
         D.unshift(...topCards);
         D.push(...bottomCards);
         if (topCards.length) msgs.push(`【解读石刻】${topCards.length} 张牌放回牌堆顶`);
@@ -1345,7 +1338,7 @@ export function applyFx(card, ci, ti, ps, deck, disc, gs, avoidNegative = false,
     globalOnlySwap: () => { statePatch = { globalOnlySwapOwner: ci }; msgs.push(`直到 ${actor.name} 的下回合开始前，所有角色技能都视为"掉包"`); },
     endTurnReplayHand: () => {},
     igniteTorch: () => {
-      if (!isAI && actor.hand.length > 0) {
+      if (!decisions?.torchDiscard && actor.hand.length > 0) {
         statePatch = {
           ...statePatch,
           abilityData: {
@@ -1358,7 +1351,7 @@ export function applyFx(card, ci, ti, ps, deck, disc, gs, avoidNegative = false,
       }
       const beforeForcedPlayers = copyPlayers(P);
       const beforeForcedDiscard = [...Disc];
-      const discardEvents = randDiscard(ci, 1);
+      const discardEvents = randDiscard(ci, 1, decisions?.torchDiscard);
       appendForcedRandomDiscardEvent(beforeForcedPlayers, beforeForcedDiscard, discardEvents);
       grantTurnScopedGodPowerImmunity(P[ci], executionTurnOwner);
       msgs.push(`【引燃火把】${actor.name} 本回合不受邪神之力影响`);
@@ -1711,8 +1704,8 @@ export function applyFx(card, ci, ti, ps, deck, disc, gs, avoidNegative = false,
         msgs.push('弃牌堆中没有邪神牌，无法掘墓');
         return;
       }
-      if (isAI) {
-        const picked = godCards[godCards.length - 1];
+      if (decisions?.graveDig) {
+        const picked = decisions.graveDig(godCards);
         const beforePlayers = copyPlayers(P);
         const beforeDiscard = [...Disc];
         const [godCard] = Disc.splice(picked.discardIndex, 1);
@@ -1761,10 +1754,11 @@ export function applyFx(card, ci, ti, ps, deck, disc, gs, avoidNegative = false,
         msgs.push('没有角色有手牌，无法活埋');
         return;
       }
-      if (isAI) {
+      if (decisions?.buryAlive) {
         targets.forEach(targetIdx => {
           if (!P[targetIdx]?.hand?.length) return;
-          const [buriedCard] = P[targetIdx].hand.splice(0, 1);
+          const index = decisions.buryAlive(P[targetIdx].hand);
+          const [buriedCard] = P[targetIdx].hand.splice(index, 1);
           D.push(buriedCard);
           msgs.push(`【活埋】${P[targetIdx].name} 将 ${cardLogText(buriedCard, { alwaysShowName: true })} 放到了牌堆底`);
         });
@@ -2089,7 +2083,8 @@ export function applyFx(card, ci, ti, ps, deck, disc, gs, avoidNegative = false,
         return { P, D, Disc, msgs, statePatch };
       }
       msgs.push(`【同归深渊】${P[targetIdx].name} 手牌最多（${targetHandCount} 张），须做出选择`);
-      if (gs?._intentEngine || gs?._aiPreview || (targetIdx === 0 && !isAI)) {
+      const resolvePayment = gs?._intentEngine || gs?._aiPreview ? null : decisions?.sameAbyss?.(targetIdx);
+      if (!resolvePayment) {
         return {
           P, D, Disc, msgs,
           statePatch: {
@@ -2109,14 +2104,15 @@ export function applyFx(card, ci, ti, ps, deck, disc, gs, avoidNegative = false,
         takeVritraImmortalRevealEvents(P),
       );
       const sourceVisual = createStatEventsEvent({ statEvents: sourceStatEvents, msgs: [...msgs] });
-      const resolved = resolveSameAbyssState({
+      const paymentState = {
         ...gs, players: P, deck: D, discard: Disc, log: [...(gs.log || []), ...msgs],
         _statEvents: [...(gs._statEvents || []), ...sourceStatEvents],
         _statEventSeq: (gs._statEventSeq || 0) + (sourceStatEvents.length ? 1 : 0),
         _visualEvents: [...(gs._visualEvents || []), ...(sourceVisual ? [sourceVisual] : [])],
         abilityData: { ...gs.abilityData, type: 'sameAbyssChoice', actorIdx: ci, targetIdx,
           actorHandCount },
-      }, { card });
+      };
+      const resolved = resolvePayment(paymentState, { card });
       P = resolved.players; D = resolved.deck; Disc = resolved.discard;
       msgs = resolved.log.slice(gs.log?.length || 0);
       directStatEvents = [];
@@ -2134,9 +2130,9 @@ export function applyFx(card, ci, ti, ps, deck, disc, gs, avoidNegative = false,
       }
       const topCard = D[0];
       const isZone = isZoneCard(topCard);
-      if (isAI) {
+      if (decisions?.sphinx) {
         const sphinxPlayersBefore = copyPlayers(P);
-        const guessYes = ruleRandom() < 0.5;
+        const guessYes = decisions.sphinx();
         msgs.push(`${actor.name} 猜测牌堆顶的牌${guessYes ? '是' : '不是'}区域牌`);
         const actualCard = D.shift();
         const guessCorrect = (guessYes && isZone) || (!guessYes && !isZone);
@@ -2247,8 +2243,8 @@ export function applyFx(card, ci, ti, ps, deck, disc, gs, avoidNegative = false,
           msgs.push(`${actor.name} 展示了牌堆顶的 ${revealedCards.length} 张牌：${revealedCards.map(c => cardLogText(c)).join(' ')}`);
           const selectableKeys = getTortoiseSelectableKeys(P[ci].hand);
           if (selectableKeys.length > 0) {
-            if (isAI) {
-              const selectedKey = chooseAiTortoiseKey({
+            if (decisions?.tortoise) {
+              const selectedKey = decisions.tortoise({
                 state: { ...gs, ...statePatch, players: P, deck: D, discard: Disc },
                 actorIdx: ci, revealedCards, selectableKeys,
               });
@@ -2391,8 +2387,8 @@ export function applyFx(card, ci, ti, ps, deck, disc, gs, avoidNegative = false,
         && cardContainsFireText(candidate)
       ));
       if (fireCards.length > 0) {
-        if (isAI) {
-          const chosenCard = fireCards[Math.floor(ruleRandom() * fireCards.length)];
+        if (decisions?.revealFire) {
+          const chosenCard = decisions.revealFire(fireCards);
           msgs.push(`【白化生物】${actor.name} 亮出了 ${cardLogText(chosenCard, { alwaysShowName: true })}`);
           const candidates = P.map((p, i) => i).filter(i => !P[i].isDead);
           if (candidates.length > 0) {

@@ -54,6 +54,7 @@ export function resolveTreasureDodge(gs, drawReveal, {
   isAOE = false,
   roll,
   actorLabel,
+  decisions = null,
 } = {}) {
   if (!gs || !drawReveal?.card) throw new TypeError('resolveTreasureDodge requires a revealed card');
   if (!Number.isInteger(roll) || roll < 1 || roll > 6) {
@@ -74,8 +75,8 @@ export function resolveTreasureDodge(gs, drawReveal, {
 
   const dodgeLog = `${who} 掷出 ${d1} 点，${dodgeSuccess ? '成功规避负面效果！' : '未能规避，触发负面效果！'}`;
   const res = isAOE
-    ? applyFx(resolutionCard, drawerIdx, null, P, D, Disc, gs, false, dodgeSuccess ? [0] : [], false)
-    : applyFx(resolutionCard, drawerIdx, null, P, D, Disc, gs, dodgeSuccess, [], false);
+    ? applyFx(resolutionCard, drawerIdx, null, P, D, Disc, gs, false, dodgeSuccess ? [0] : [], decisions)
+    : applyFx(resolutionCard, drawerIdx, null, P, D, Disc, gs, dodgeSuccess, [], decisions);
 
   P = res.P;
   D = res.D;

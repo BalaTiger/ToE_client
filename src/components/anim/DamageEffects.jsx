@@ -281,23 +281,22 @@ function PetrifyPolarCanvas({target,variant,cracks}){
 function KnifeEffect({targets}){
   if(!targets||!targets.length)return null;
   return(
-    <div style={{position:'fixed',inset:0,zIndex:485,pointerEvents:'none',overflow:'hidden'}}>
-      {targets.map(({pi,cx,cy,animKey},idx)=>{
-        const delay=(idx*0.08).toFixed(2)+'s';
-        const hitDelay=(idx*0.08+0.28).toFixed(2)+'s';
+    <div data-stat-effect="hp" style={{position:'fixed',inset:0,zIndex:485,pointerEvents:'none',overflow:'hidden'}}>
+      {targets.map(({pi,cx,cy,size=100,animKey,impactMs=350})=>{
+        const hitDelay=impactMs+'ms';
         const startX=window.innerWidth/2;
         const startY=window.innerHeight/2;
         const txPx=cx-startX;
         const tyPx=cy-startY;
         const angle=Math.atan2(tyPx,txPx)*180/Math.PI;
         return(
-          <React.Fragment key={animKey||`${pi}-${idx}`}>
+          <React.Fragment key={animKey ?? pi}>
             <div style={{
               position:'absolute',left:startX,top:startY,
               width:32,height:32,marginLeft:-16,marginTop:-16,
               filter:'drop-shadow(0 0 4px rgba(200,50,50,0.7))',
               '--tx':`${txPx}px`,'--ty':`${tyPx}px`,'--angle':`${angle}deg`,
-              animation:`knifeStrikeGlobal 0.28s cubic-bezier(0.2,0,0.8,1) ${delay} both`,
+              animation:`knifeStrikeGlobal ${impactMs}ms cubic-bezier(.48,0,.85,.55) both`,
               transformOrigin:'center center',
             }}>
               <svg viewBox="0 0 64 64" width="32" height="32" aria-hidden="true" style={{display:'block',overflow:'visible'}}>
@@ -310,23 +309,26 @@ function KnifeEffect({targets}){
               </svg>
             </div>
             <div style={{
-              position:'absolute',left:cx,top:cy,
-              width:80,height:80,marginLeft:-40,marginTop:-40,
-              background:'radial-gradient(circle,rgba(200,30,30,0.45) 0%,transparent 70%)',
-              borderRadius:'inherit',
-              animation:'hitFlashGlobal 0.3s ease-out '+hitDelay+' both',
-              opacity:0,
+              position:'absolute',left:cx-size/2,top:cy-size/2,width:size,height:size,
+              background:'radial-gradient(circle,#ffebbded 0%,#fe895acd 8%,#ca3229ab 25%,#85101944 49%,transparent 69%)',
+              animation:`hitFlashGlobal 320ms ease-out ${hitDelay} both`,
+            }}/>
+            <div style={{
+              position:'absolute',left:cx,top:cy,width:size*1.18,height:6,
+              background:'linear-gradient(to right,#e66438,#ffefc2 38% 62%,#cf3c2c)',
+              clipPath:'polygon(0 58%,42% 0,100% 48%,58% 100%)',
+              animation:`impactCut 210ms ease-out ${hitDelay} both`,
             }}/>
             {[{x:30,y:40,s:1.1},{x:55,y:25,s:0.8},{x:70,y:55,s:1.3},{x:20,y:60,s:0.7},{x:45,y:70,s:1.0},{x:65,y:35,s:0.9}].map((d,i)=>{
-              const bloodDelay=(idx*0.08+0.26+i*0.028).toFixed(2)+'s';
+              const bloodDelay=(impactMs+i*9)+'ms';
               return(
                 <div key={i} style={{
                   position:'absolute',
-                  left:cx-40+d.x*0.8,top:cy-40+d.y*0.8,
+                  left:cx,top:cy,'--dx':`${(d.x-45)*size*.016}px`,'--dy':`${(d.y-47)*size*.015}px`,
                   width:Math.round(5*d.s),height:Math.round(8*d.s),
                   borderRadius:'50% 50% 55% 55%',
-                  background:'radial-gradient(ellipse,#cc1010 0%,#880808 70%)',
-                  animation:`bloodDrop 0.55s ease-out ${bloodDelay} both`,
+                  background:'radial-gradient(ellipse,#fc7650 0%,#a80b10 70%)',
+                  animation:`impactSpatter 420ms ease-out ${bloodDelay} both`,
                   opacity:0,
                   transform:'translateY(-12px)',
                 }}/>

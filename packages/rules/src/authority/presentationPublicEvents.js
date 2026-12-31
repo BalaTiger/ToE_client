@@ -219,8 +219,13 @@ export function collectSafePresentationEvents(before, after) {
         .map(item => ({ seat: item.playerIndex, card: { ...revealedFace(item.card),
           ...(['string', 'number'].includes(typeof item.card.id) ? { id: item.card.id } : {}) },
         destination: isVanishingDerivedCard(item.card) ? 'destroyed' : 'discard' }));
+      // A forced discard may have no stat change to anchor it. Tie this
+      // discard to its reveal only. A draw patch can also carry earlier
+      // turn-start events (e.g. black goat damage) that must precede it.
+      const draw = current.visuals.find(event => event.type === 'drawCard'
+        && list(event.effectVisualEventIds).includes(visual.id));
       if (discards.length) add(visual, { type: 'cardsDiscarded', kind: visual.effectKey, discards },
-        { statEventIds: freshIds(owned), beforeStatIds: freshIds(owned) });
+        { statEventIds: freshIds(owned), beforeStatIds: freshIds(owned), afterEventIds: [draw?.id] });
     }
     if (visual.type === 'cardEffect' && visual.effectKey === 'damageLinkExpired') {
       const pair = visual.payload?.pair;

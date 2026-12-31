@@ -41,6 +41,9 @@ export function GammaSlider({ gamma, onChange, musicVolume=1, onMusicVolumeChang
       <label className="toe-setting-row"><span>音乐</span><input aria-label="音乐音量" type="range" min={0} max={1} step={0.05} value={musicVolume} onChange={e=>onMusicVolumeChange?.(Number(e.target.value))}/><output>{Math.round(musicVolume*100)}%</output></label>
       <label className="toe-setting-row"><span>音效</span><input aria-label="音效音量" type="range" min={0} max={1} step={0.05} value={sfxVolume} onChange={e=>onSfxVolumeChange?.(Number(e.target.value))}/><output>{Math.round(sfxVolume*100)}%</output></label>
       <label className="toe-setting-row" style={{gridTemplateColumns:'auto minmax(0,1fr)'}}><span>界面构图</span><select className="toe-field" aria-label="界面构图" value={appearance.id} onChange={e=>setAppearance(e.target.value)} style={{padding:'7px 10px',width:'100%'}}>{appearances.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+      {docked && !battleControls.isMultiplayer && battleControls.onOpenGm &&
+        <button type="button" className="toe-button toe-settings-exit" aria-haspopup="dialog"
+          onClick={()=>{close();triggerRef.current?.focus();battleControls.onOpenGm();}}>GM 菜单</button>}
       {docked && <button className="toe-button toe-button-danger toe-settings-exit" disabled={battleControls.showTutorial} title={battleControls.showTutorial ? '教学中不可退出' : undefined} onClick={()=>{close();battleControls.onExit?.();}}>{battleControls.isMultiplayer ? '退出对局' : '返回主界面'}</button>}
     </section>;
   const popup = docked && panel ? renderGameLayer(

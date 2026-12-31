@@ -28,11 +28,8 @@
   min-height: 48px !important;
   justify-content: center;
   gap: 4px !important;
-  /* 九宫格边框：四角/四边厚度固定，中间底板随内容拉伸，多行文本不再顶框 */
-  border: solid transparent !important;
-  border-width: 16px 44px !important;
-  border-image: var(--toe-coastal-prompt-image) 32 100 fill stretch !important;
-  background: none !important;
+  border: 0 !important;
+  background: linear-gradient(90deg, transparent, #110f0cf2 18% 82%, transparent) !important;
   box-shadow: none;
   text-align: center;
   line-height: 1.45;
@@ -76,14 +73,14 @@
   min-width: 0;
   font-size: calc(18px * var(--toe-action-scale));
   font-weight: 500 !important;
-  color: #d8c9ae !important;
+  color: #fce7be !important;
   text-align: left;
   letter-spacing: .7px;
   line-height: 1.1;
   gap: 0;
 }
 [data-ui-layout="coastal"] .toe-hand-area[data-hand-composition="coastal"] .toe-turn-plaque:disabled .toe-turn-label { color: #979382 !important; }
-[data-ui-layout="coastal"] .toe-hand-area[data-hand-composition="coastal"] .toe-turn-plaque:hover:not(:disabled) .toe-turn-label { color: #e5d8bc !important; }
+[data-ui-layout="coastal"] .toe-hand-area[data-hand-composition="coastal"] .toe-turn-plaque:hover:not(:disabled) .toe-turn-label { color: #fff2d8 !important; }
 .toe-action-reason {
   display: block;
   position: relative;

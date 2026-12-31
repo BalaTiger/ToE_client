@@ -51,10 +51,4 @@ export const turnActions = {
     } },
 };
 
-export function turnTimeoutIntent(state) {
-  const seat = state.currentTurn;
-  if (state.phase === 'ACTION') return { seat, type: 'turn.end', payload: {} };
-  if (state.phase !== 'DISCARD_PHASE') return null;
-  const count = needed(state, seat), length = state.players[seat].hand.length;
-  return { seat, type: 'turn.discard', payload: { cardIndices: Array.from({ length: count }, (_value, index) => length - 1 - index) } };
-}
+export { needed as requiredDiscardCount };

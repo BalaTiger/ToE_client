@@ -35,7 +35,7 @@ const ANIM_RENDERERS = {
   // Consecutive turn banners must remount so the CSS fade animation restarts.
   // Every queued step receives a unique playback id at the playback boundary.
   YOUR_TURN: ({ anim }) => <YourTurnAnim key={anim._playbackId} name={anim.name} local={!!anim.local} />,
-  DRAW_CARD: ({ anim, exiting, expansionKey }) => (
+  DRAW_CARD: ({ anim, exiting, expansionKey, paused }) => (
     <CardFlipAnim
       key={[
         anim.inspectionSeq ?? '',
@@ -46,6 +46,7 @@ const ANIM_RENDERERS = {
       card={anim.card}
       triggerName={anim.triggerName}
       targetPid={anim.targetPid ?? 0}
+      paused={paused}
       exiting={exiting}
       skipTravel={!!anim.skipTravel}
       travelOnly={!!anim.travelOnly}
@@ -54,7 +55,7 @@ const ANIM_RENDERERS = {
       expansionKey={expansionKey}
     />
   ),
-  DICE_ROLL: ({ anim, exiting }) => <DiceRollAnim anim={anim} exiting={exiting} />,
+  DICE_ROLL: ({ anim, exiting }) => <DiceRollAnim key={anim._playbackId} anim={anim} exiting={exiting} />,
   HUNT_REVEAL_CARD: ({ anim, exiting }) => <HuntRevealCardOverlay anim={anim} exiting={exiting} />,
   DISCARD: ({ anim, exiting, expansionKey }) => <DiscardMoveOverlay anim={anim} exiting={exiting} expansionKey={expansionKey} />,
   BURY_TO_DECK: ({ anim, exiting, expansionKey }) => <BuryToDeckOverlay anim={anim} exiting={exiting} expansionKey={expansionKey} />,
@@ -90,10 +91,10 @@ const SCENE_ANIM_TYPES = new Set([
   'ETHEREALIZE_GAIN', 'ETHEREALIZE_CONSUME', 'THROW_STONE', 'TSG_SLIME_POP',
 ]);
 
-function AnimOverlay({ anim, exiting, expansionKey = '地神的潜影', playEndlessCorridorTunnelSound }) {
+function AnimOverlay({ anim, exiting, expansionKey = '地神的潜影', playEndlessCorridorTunnelSound, paused = false }) {
   if (!anim || NO_OVERLAY_TYPES.has(anim.type)) return null;
   const render = ANIM_RENDERERS[anim.type];
-  const content = render ? render({ anim, exiting, expansionKey, playEndlessCorridorTunnelSound })
+  const content = render ? render({ anim, exiting, expansionKey, playEndlessCorridorTunnelSound, paused })
     : <GenericAnimOverlay anim={anim} exiting={exiting} />;
   return SCENE_ANIM_TYPES.has(anim.type) ? content : renderGameLayer(content);
 }

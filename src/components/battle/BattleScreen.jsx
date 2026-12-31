@@ -302,6 +302,8 @@ export function BattleScreen(props) {
     height: coastalViewport.height ?? props.vh,
   });
   const sceneBackgroundStyle = {
+    backgroundSize: 'cover, cover', backgroundRepeat: 'no-repeat, no-repeat',
+    backgroundPosition: 'center center, center center',
     ...battleBackgroundStyle,
     '--toe-coastal-scene-scale': coastalScale,
     backgroundImage: `linear-gradient(rgba(0, 4, 7, .13), rgba(0, 3, 5, .3)), url('${buildPublicUrl(getBattleBackgroundImage(gs.expansionKey))}')`,
@@ -321,6 +323,10 @@ export function BattleScreen(props) {
   const OpponentLayout = collapseOpponents ? OpponentRoster : CoastalOpponents;
   const BoardLayout = appearance.BattleLayout || CoastalBattleLayout;
   const centralHeight = middleRowHeight;
+  const focus = canLocalTargetSelect ? 'target'
+    : drawBackgroundCameraActive ? 'explore'
+    : anim ? 'event'
+    : isVisualPlayerTurn && !isSpectating ? 'hand' : 'observe';
 
   const getButtonStyle = (opts) =>
     getPhaseActionButtonStyle({ isMobile, isMobileLandscape, mobileCssPx, interactionFontSizes, ...opts });
@@ -491,13 +497,15 @@ export function BattleScreen(props) {
   return (
     <>
     <div className="toe-coastal-matte" aria-hidden="true" />
-    <div data-exploration-motion={battleCamera.animation} className={`toe-battle-root${drawBackgroundCameraActive?' toe-draw-camera-active':''}`} onClickCapture={handleUiSfxCapture} style={{minHeight:isMobileLandscape?'100dvh':'100vh',height:isMobileLandscape?'100dvh':undefined,width:globalShiftX?`calc(100% - ${globalShiftX}px)`:'100%',boxSizing:'border-box',...sceneBackgroundStyle,color:'var(--toe-text,#c8a96e)',fontFamily:"var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)",display:'flex',flexDirection:'column',gap:isMobile?5:isMobileLandscape?4:7,padding:isMobile?'6px 8px':isMobileLandscape?'4px 6px':'8px 10px',position:'relative',isolation:'isolate',left:globalShiftX||undefined,overflowX:'hidden',overflowY:isMobileLandscape?'hidden':'auto',scrollbarGutter:isMobileLandscape?undefined:'stable',
+    <div data-battle-focus={focus} data-exploration-motion={battleCamera.animation} className={`toe-battle-root${drawBackgroundCameraActive?' toe-draw-camera-active':''}`} onClickCapture={handleUiSfxCapture} style={{minHeight:isMobileLandscape?'100dvh':'100vh',height:isMobileLandscape?'100dvh':undefined,width:globalShiftX?`calc(100% - ${globalShiftX}px)`:'100%',boxSizing:'border-box',...sceneBackgroundStyle,color:'var(--toe-text,#c8a96e)',fontFamily:"var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)",display:'flex',flexDirection:'column',gap:isMobile?5:isMobileLandscape?4:7,padding:isMobile?'6px 8px':isMobileLandscape?'4px 6px':'8px 10px',position:'relative',isolation:'isolate',left:globalShiftX||undefined,overflowX:'hidden',overflowY:isMobileLandscape?'hidden':'auto',scrollbarGutter:isMobileLandscape?undefined:'stable',
       '--toe-draw-camera-animation':battleCamera.animation,
       '--toe-draw-camera-origin':battleCamera.origin,
       '--toe-draw-camera-inset':battleCamera.inset,
       '--toe-draw-camera-attachment':battleCamera.attachment,
     }}>
-      {isSoloPaused&&<style>{`.toe-battle-root *, .toe-battle-root *::before, .toe-battle-root *::after { animation-play-state: paused !important; }`}</style>}
+      {isSoloPaused&&<style>{`.toe-battle-root *, .toe-battle-root *::before, .toe-battle-root *::after,
+        .toe-dice-scene, .toe-dice-scene *, .toe-dice-scene *::before,
+        [data-stat-effect] *, [data-card-draw-flight], [data-card-reveal], [data-card-reveal] * { animation-play-state: paused !important; }`}</style>}
       <div className="toe-battle-background" aria-hidden="true" />
       {/* Global vignette */}
       <div style={{position:'absolute',inset:0,background:'radial-gradient(ellipse at 50% 50%,transparent 40%,#00000099 100%)',pointerEvents:'none',zIndex:3}}/>
@@ -549,9 +557,6 @@ export function BattleScreen(props) {
       )}
 
       {/* Animations rendered outside the zoom container, see Fragment below */}
-      {/* Target selection mask + floating prompt */}
-      <TargetSelectOverlay drawReveal={gs.drawReveal} phase={canLocalTargetSelect?phase:null} bewitchCard={gs.abilityData?.bewitchCard}/>
-
       {props.decisionLayer !== undefined ? props.decisionLayer : <BattleDecisionModals
         gs={gs}
         me={me}
@@ -628,7 +633,9 @@ export function BattleScreen(props) {
           }}>
             <div style={{width:'100%',boxSizing:'border-box',padding:0}}>
 
-        <BoardLayout opponents={opponentPanels} middle={middlePanel} prompt={phasePrompt} hand={handPanel} paused={isSoloPaused} sceneShake={sceneShake}
+        <BoardLayout focus={focus}
+          targetPrompt={canLocalTargetSelect && <TargetSelectOverlay drawReveal={gs.drawReveal} phase={phase} bewitchCard={gs.abilityData?.bewitchCard} />}
+          opponents={opponentPanels} middle={middlePanel} prompt={phasePrompt} hand={handPanel} paused={isSoloPaused} sceneShake={sceneShake}
           sailingEnabled={gs.expansionKey === '群星呼唤'} sailingActive={drawBackgroundCameraActive && gs.expansionKey === '群星呼唤'}
           effects={<CoastalBoardEffects formula={gs.petrifyingFormula}
             night={!showTutorial && anim?.type !== 'APOPHIS_ECLIPSE' ? (anim && Object.prototype.hasOwnProperty.call(anim, '_apophisNight') ? anim._apophisNight : gs.apophisNight) : null}
@@ -732,7 +739,7 @@ export function BattleScreen(props) {
         background camera and shake transforms belong to its visual children. */}
     {!pendingRoleSelection && !roleRevealAnim && <GammaSlider defaultOpen={props.settingsDefaultOpen} gamma={gamma} onChange={handleGamma} musicVolume={musicVolume} onMusicVolumeChange={handleMusicVolume} sfxVolume={sfxVolume} onSfxVolumeChange={handleSfxVolume}
       battleControls={{ onPause: props.pauseAvailable === false ? undefined : () => setIsSoloPaused(true), onExit: requestExitMatch || returnToMainMenu, isMultiplayer, showTutorial,
-        shake: sceneShake, paused: isSoloPaused,
+        shake: sceneShake, paused: isSoloPaused, onOpenGm: props.onOpenGm,
         style: { top: coastalViewport.top + (COASTAL_CORNER.top + COASTAL_CORNER.controlsTop) * coastalScale,
           right: coastalViewport.left + (COASTAL_CORNER.right + COASTAL_CORNER.controlsRight) * coastalScale,
           '--toe-coastal-settings-top': `${coastalViewport.top + (COASTAL_CORNER.top + COASTAL_CORNER.controlsTop) * coastalScale}px`,

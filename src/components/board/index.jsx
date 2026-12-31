@@ -257,25 +257,24 @@ function DiscardPile({count,topCard,scale=1,expansionKey='地神的潜影',compa
   );
 }
 
-// ── Green cross heal particles ──────────────────────────────────
+// Local recovery accents stay behind the readable stats.
 const CROSS_POSITIONS=[
-  [18,65],[32,50],[50,72],[65,42],[80,60],[22,38],[70,28],[45,82],[55,18],[35,78],
-  [75,52],[12,55],[88,35],[42,25],[60,68],
+  [14,62],[34,43],[76,67],[88,35],
 ];
 const CROSS_SIZES=CROSS_POSITIONS.map((_,index)=>6+(index*3)%5);
-function HealCrossEffect({color='#4ade80'}){
+function HealCrossEffect({color='#f6d08b'}){
   return(
     <div style={{position:'absolute',inset:0,overflow:'hidden',pointerEvents:'none',zIndex:50}}>
       {CROSS_POSITIONS.map(([lp,tp],i)=>{
         const sz=CROSS_SIZES[i];
-        const delay=(0.05*i).toFixed(2);
+        const delay=(.33+.08*i).toFixed(2);
         return(
           <div key={i} style={{
             position:'absolute',
             left:`${lp}%`,top:`${tp}%`,
             width:sz,height:sz,
             opacity:0,
-            animation:`healCross 1.2s ease-out ${delay}s both`,
+            animation:`healCross .68s ease-out ${delay}s both`,
           }}>
             {/* Horizontal bar */}
             <div style={{position:'absolute',top:'33%',left:0,right:0,height:'34%',background:color,borderRadius:1,boxShadow:`0 0 4px ${color}`}}/>
@@ -658,7 +657,7 @@ function PlayerPanel({player,playerIndex,isCurrentTurn,isSelectable,onSelect,sho
           style={{inset:-3}}
         />
       )}
-      {(isHpHeal||isSanHeal)&&<HealCrossEffect color={isSanHeal?'#a78bfa':'#4ade80'}/>}
+      {(isHpHeal||isSanHeal)&&<HealCrossEffect color={isSanHeal?'#89d6d3':'#f6d08b'}/>}
       {simplified && <div className="toe-opponent-compact-core">
         <div className="toe-opponent-compact-portrait">
           <CoastalPortrait playerIndex={playerIndex} framed />

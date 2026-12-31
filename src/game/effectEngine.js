@@ -1,2 +1,2 @@
-// Canonical shared implementation: browser and authoritative server use this file.
-export * from '../../packages/rules/src/game/effectEngine.js';
+// Compatibility entry for the legacy UI and simulations.
+export * from '../../packages/rules/src/game/aiEffectEngine.js';

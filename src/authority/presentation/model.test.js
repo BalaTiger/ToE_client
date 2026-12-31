@@ -17,6 +17,17 @@ function fixture() {
 }
 
 describe('authority recipient presentation', () => {
+  it.each([
+    [2, false, false, true, true], [1, false, false, true, false], [2, true, false, true, false],
+    [2, false, true, true, false], [2, false, false, false, false],
+  ])('checks owner %s, hidden %s, forced %s and available actions %s before a draw can be shortened',
+    (owner, hidden, forcedKeep, hasAction, eligible) => {
+      const view = fixture();
+      view.phase = 'DRAW_REVEAL';
+      view.draw = { owner, hidden, forcedKeep, card: { id: 'visible' } };
+      view.decision.actions = hasAction ? [{ type: 'draw.discard' }] : [];
+      expect(createAuthorityPresentation(view).gs.drawReveal.needsDecision).toBe(eligible);
+    });
   it('rotates safe reciprocal link endpoints and removes private relationship fields', () => {
     const source = fixture();
     source.players[0].damageLinks = [{ id: 'public-link:0:2:0', partner: 2, active: true, seed: 'secret' }];

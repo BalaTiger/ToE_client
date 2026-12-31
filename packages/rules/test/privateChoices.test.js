@@ -20,6 +20,64 @@ const act = (match, seat, type, payload) => run(match, seat, wire(match, type, p
 const view = (match, seat) => projectMatch(match, seat === null ? { permission: 'observer' } : { permission: 'player', seat },
   { actions: migratedActions, handleForCard: (_seat, id) => `opaque:${id}` });
 
+function abyssMatch() {
+  const match = initial('SAME_ABYSS_SELECT', { actorIdx: 0, targetIdx: 1 });
+  const [source, target] = match.state.players;
+  source.role = '追猎者';
+  source.hand = [card('A3', 3)];
+  target.role = '寻宝者';
+  target.hand = [card('A1', 1), card('A2', 2), { ...card('C2', 2), letter: 'C', key: 'C2' }];
+  return match;
+}
+
+test('same abyss uses the committed discard order without consuming live randomness', () => {
+  const start = abyssMatch();
+  const result = act(start, 1, 'sameAbyss.choose', { choice: 'discard' });
+  assert.deepEqual(result.state.discard.map(c => c.id), ['A1', 'A2']);
+  assert.deepEqual(result.state.players[1].hand.map(c => c.id), ['C2']);
+  assert.equal(result.state.players[1].hp, 10);
+  assert.deepEqual(result.random, start.random);
+  const damage = act(start, 1, 'sameAbyss.choose', { choice: 'damage' });
+  assert.equal(damage.state.players[1].hp, 6);
+  assert.equal(damage.state.players[1].hand.length, 3);
+});
+
+for (const [role, discarded] of [
+  ['追猎者', ['A2', 'C2']],
+  ['寻宝者', ['A2', 'C2']],
+  ['邪祀者', ['B4', 'A2']],
+]) test(`same abyss preserves the pre-split automatic ordering for ${role}`, () => {
+  const start = abyssMatch();
+  const [source, target] = start.state.players;
+  source.hand.push(card('A4', 4));
+  target.role = role;
+  target.hand = ['B4', 'A2', 'C2', 'D2'].map(key => ({
+    ...card(key, Number(key[1])), key, letter: key[0],
+  }));
+  const result = act(start, 1, 'sameAbyss.choose', { choice: 'discard' });
+  assert.deepEqual(result.state.discard.map(c => c.id), discarded);
+  assert.deepEqual(result.random, start.random);
+});
+
+test('same abyss resumes after a balance reaction without reopening the damage option', () => {
+  const start = abyssMatch();
+  const target = start.state.players[1];
+  target.etherealizeStacks = 1;
+  target.hand.forEach(c => { c.type = 'lifeBalance'; });
+  const paused = act(start, 1, 'sameAbyss.choose', { choice: 'discard' });
+  assert.equal(paused.state.phase, 'ETHEREALIZE_DECISION');
+  assert.equal(paused.state.discard.length, 1);
+  const resumed = act(paused, 1, 'etherealize.answer', { use: false });
+  assert.equal(resumed.state.phase, 'SAME_ABYSS_SELECT');
+  assert.deepEqual(view(resumed, 1).decision.actions[0].choices, ['discard']);
+  assert.throws(() => act(resumed, 1, 'sameAbyss.choose', { choice: 'damage' }), /illegal_action/);
+  const second = act(resumed, 1, 'sameAbyss.choose', { choice: 'discard' });
+  const done = act(second, 1, 'etherealize.answer', { use: false });
+  assert.equal(done.state.players[1].hp, 4);
+  assert.equal(done.state.discard.length, 2);
+  assert.equal(done.state.players[1].hand.length, 1);
+});
+
 test('stone exposes privately and validates a complete unique permutation before applying exact top/bottom ordering', () => {
   const cards = [card('stone-a', 1), card('stone-b', 2), card('stone-c', 3), card('stone-d', 4)];
   const start = initial('DECIPHER_STONE_CARVING', { playerIndex: 1, revealedCards: cards });

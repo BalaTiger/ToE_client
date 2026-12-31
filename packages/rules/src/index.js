@@ -1,14 +1,14 @@
 // 游戏逻辑模块统一导出
 export * from './game/coreUtils.js';
 export * from './game/cardIdentity.js';
-export * from './game/effectEngine.js';
+export * from './game/aiEffectEngine.js';
 export * from './game/ai.js';
 export * from './game/aiTurn.js';
 export * from './game/setup.js';
 export * from './game/animQueueCore.js';
 export * from './game/turnAnimState.js';
 export * from './game/turnStartPresentation.js';
-export * from './game/turnEngine.js';
+export * from './game/aiTurnEngine.js';
 export * from './game/zhuPower.js';
 export * from './game/multiplayerTimeouts.js';
 export * from './game/statEvents.js';
@@ -51,17 +51,20 @@ export * from './game/etherealize.js';
 export * from './game/tutorialScenario.js';
 export * from './game/aiDecisionState.js';
 export * from './game/headlessSimulator.js';
-export * from './game/caveDuel.js';
+export * from './game/aiCaveDuel.js';
 export * from './game/multiplayerAiTakeover.js';
 export * from './game/targetContinuation.js';
 export * from './game/damageLinks.js';
 export * from './game/aiPolicy.js';
 export * from './game/aiDiscardChoices.js';
 export * from './game/aiHandLimitDiscard.js';
-export * from './game/sameAbyssResolution.js';
+export * from './game/aiSameAbyss.js';
 export * from './game/aiPublicChoices.js';
 
 export * from './runtime.js';
 export * from './execution.js';
 export * from './initialization.js';
 export * from './offline.js';
+export { resolveEndTurn, resolveMpTimeoutToAction, resolveTreasureDodge } from './game/aiLegacyFlow.js';
+
+export { shouldAiUseEtherealize, chooseAiEtherealizeRedirectTarget } from './game/aiReactions.js';

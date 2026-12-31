@@ -49,6 +49,40 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('authority on original coastal presentation', () => {
+  it('keeps one moving reveal and routes only the granted early choice to the queue', () => {
+    const card = { id: 'draw-1', key: 'B3', name: '区域牌', isZone: true };
+    const current = view({ phase: 'DRAW_REVEAL', draw: { owner: 1, card },
+      decision: { id: 'd1', actions: [{ type: 'draw.discard' }] } });
+    const anim = { type: 'DRAW_CARD', card, targetPid: 0, _playbackId: 9, skipTravel: true };
+    const finishRevealEarly = vi.fn(() => true);
+    playback.override = { anim, busy: true, canFinishRevealEarly: true, finishRevealEarly };
+    const html = render(current);
+    expect(html.match(/data-card-reveal="true"/g)).toHaveLength(1);
+    expect(playback.animProps.anim).toBeNull();
+    const live = AuthorityDecisionLayer(playback.battleProps.decisionLayer.props);
+    expect(live.props).toMatchObject({ earlyActions: true, settled: false });
+    expect(live.props.children.props).toMatchObject({ canKeep: false, canDiscard: true });
+    live.props.children.props.onKeep();
+    expect(finishRevealEarly).not.toHaveBeenCalled();
+    live.props.children.props.onDiscard();
+    expect(finishRevealEarly).toHaveBeenCalledWith(9);
+    render({ ...current, tutorial: { chapter: 'treasure', step: 'treasureDrawReveal' } });
+    expect(playback.battleProps.decisionLayer.props.chooseEarly).toBeNull();
+    render({ ...current, draw: { owner: 1, card: { ...card, id: 'next' } } });
+    expect(playback.animProps.anim).toBe(anim);
+    expect(playback.battleProps.decisionLayer.props.chooseEarly).toBeNull();
+  });
+  it('retains local choices while the server is still buffering, never during a different step', () => {
+    const current = view({ phase: 'DRAW_REVEAL', draw: { owner: 1, card: { id: 'area', name: '区域牌' } },
+      decision: { id: 'd2', actions: [{ type: 'draw.keep' }, { type: 'draw.discard' }] } });
+    playback.override = { busy: false, buffering: true };
+    expect(render(current)).toContain('data-reveal-actions="draw"');
+    const props = playback.battleProps.decisionLayer.props;
+    expect(props.chooseEarly).toBeTypeOf('function');
+    expect(AuthorityDecisionLayer(props).props.settled).toBe(true);
+    playback.override = { busy: true, buffering: true, anim: { type: 'YOUR_TURN' } };
+    expect(render(current)).not.toContain('data-reveal-actions="draw"');
+  });
   it('keeps transient ability grants current while queued visual snapshots remain behind', () => {
     const current = view(); playback.override = { gs: { ...createAuthorityPresentation(current).gs,
       abilityData: { revCard: { id: 'expired', name: '已经失效的窥视' } } }, blackGoatPulsePid: 1 };

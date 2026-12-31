@@ -1,5 +1,4 @@
-import { canRevealForHunt } from './coreUtils.js';
-import { cardsHuntMatch } from './aiTurn.js';
+import { canRevealForHunt, cardsHuntMatch } from './coreUtils.js';
 
 export function canShowTargetSelectionUi({
   ownsLocalTargetSelection = false,

@@ -4,12 +4,13 @@ import { SOFT_GUIDE_STORAGE_KEY, parseSoftGuideDone, serializeSoftGuideDone } fr
 export function createSoftGuideController(session, storage) {
   let done = {}, active = null, pendingFlip = false, previous = null, ownsPause = false;
   const listeners = new Set();
-  try { done = parseSoftGuideDone(storage?.getItem(SOFT_GUIDE_STORAGE_KEY)); } catch { /* Optional preference. */ }
+  const preferences = session.guideMode === 'show' ? null : storage;
+  try { done = parseSoftGuideDone(preferences?.getItem(SOFT_GUIDE_STORAGE_KEY)); } catch { /* Optional preference. */ }
   return {
     subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
     getSnapshot: () => active,
     update(view, { offline, busy }) {
-      if (!offline || view.tutorial || view.gameOver || !session.setPaused) return active;
+      if (!offline || view.tutorial || view.gameOver || !session.setPaused || session.guideMode === 'hide') return active;
       const players = view.players;
       if (previous && players.some((player, index) => player.isResting && !previous[index]?.isResting)) pendingFlip = true;
       previous = players;
@@ -18,7 +19,7 @@ export function createSoftGuideController(session, storage) {
       const id = !done.flip && pendingFlip ? 'flip' : !done.rest && me?.hp < 10 && view.decision.actions.some(action => action.type === 'turn.rest') ? 'rest' : null;
       if (!id) return null;
       active = id; done[id] = true; ownsPause = true; session.setPaused(true);
-      try { storage?.setItem(SOFT_GUIDE_STORAGE_KEY, serializeSoftGuideDone(done)); } catch { /* Current session remembers. */ }
+      try { preferences?.setItem(SOFT_GUIDE_STORAGE_KEY, serializeSoftGuideDone(done)); } catch { /* Current session remembers. */ }
       listeners.forEach(listener => listener());
       return active;
     },

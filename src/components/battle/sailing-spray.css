@@ -43,13 +43,13 @@
   opacity: 0;
 }
 .toe-sailing-spray[data-active='true'] .toe-sailing-rider {
-  animation: toeSailingEdge .92s linear 3 both;
+  animation: toeSailingEdge var(--toe-sailing-wave) linear var(--toe-sailing-waves) both;
 }
 .toe-sailing-spray[data-active='true'] .toe-sailing-plume {
-  animation: toeSailingPlume .92s linear 3 both;
+  animation: toeSailingPlume var(--toe-sailing-wave) linear var(--toe-sailing-waves) both;
 }
 .toe-sailing-spray[data-active='true'] .toe-sailing-foam {
-  animation: toeSailingFoam .92s linear 3 both;
+  animation: toeSailingFoam var(--toe-sailing-wave) linear var(--toe-sailing-waves) both;
 }
 .toe-sailing-torch-mist { position: absolute; inset: 0; pointer-events: none; }
 .toe-sailing-torch-mist img {
@@ -61,7 +61,7 @@
   opacity: 0;
 }
 .toe-sailing-torch-mist[data-active='true'] img {
-  animation: toeSailingTorchMist .92s linear var(--spray-delay) 3 both;
+  animation: toeSailingTorchMist var(--toe-sailing-wave) linear var(--spray-delay) var(--toe-sailing-waves) both;
 }
 .toe-sailing-spray[data-paused='true'] .toe-sailing-rider,
 .toe-sailing-spray[data-paused='true'] img,

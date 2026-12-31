@@ -1,6 +1,8 @@
 import { ruleRandom } from '../runtime.js';
-import { copyPlayers, canRevealForHunt, hasHuntRevealableCard, removeCardsFromDiscard, splitHandDiscardCards, isBlackGoatYoung, isTsathogguaSlime } from '../game/coreUtils.js';
-import { cardsHuntMatch } from '../game/aiTurn.js';
+import {
+  copyPlayers, canRevealForHunt, cardsHuntMatch, hasHuntRevealableCard, removeCardsFromDiscard,
+  splitHandDiscardCards, isBlackGoatYoung, isTsathogguaSlime,
+} from '../game/coreUtils.js';
 import { resolveApophisTarget } from '../game/apophisNight.js';
 import { deriveEffectDecisionState } from '../game/effectStatePatch.js';
 import { submitLossEvents } from '../game/effectEngine.js';

@@ -117,6 +117,8 @@ export function createAuthorityPresentation(view, { offline = false } = {}) {
     ...Object.fromEntries(['skillUsed', 'restUsed', 'multiplyUsed', 'godFromHandUsed'].map(key => [key, !!view.turnFlags?.[key]])),
     huntAbandoned: (view.turnFlags?.abandonedTargets || []).map(toDisplaySeat).filter(seat => seat !== null),
     drawReveal: draw ? { drawerIdx: draw.owner, forcedKeep: draw.forcedKeep,
+      needsDecision: view.phase === 'DRAW_REVEAL' && !!me && draw.owner === 0 && !!draw.card && !draw.forcedKeep
+        && !!(actionByType['draw.keep'] || actionByType['draw.discard']),
       ...(draw.hidden ? { blindZoneIdentity: true, card: { id: 'authority-hidden-draw', _back: true, blindZoneIdentity: true } } : { card: draw.card }) } : null,
     abilityData, gameOver, _isMP: !offline,
   };

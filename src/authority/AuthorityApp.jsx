@@ -4,7 +4,11 @@ import { RoleSelectionDialog } from '../components/battle/RoleSelectionDialog';
 import { useGamePreferences } from '../hooks/useGamePreferences';
 import { useGameAudio } from '../hooks/useGameAudio';
 import { loadSocketIO } from '../utils/socketIoClient';
-import { FIRST_BATTLE_DONE_KEY, getRuntimeServerUrl, getRuntimeSocketPath } from '../utils/runtime';
+import { FIRST_BATTLE_DONE_KEY, getRuntimeServerUrl, getRuntimeSocketPath, isLocalTestHost } from '../utils/runtime';
+import { useDebugSettings } from '../hooks/useDebugSettings';
+import { EXPANSION_RANDOM_KEY } from '../game/setup';
+import { getGmSetup } from '../components/lobby/debugSettingsModel';
+import { GmMenu } from '../components/lobby/GmMenu';
 import { OfflineSession } from './offlineSession';
 import { RemoteSession } from './remoteSession';
 import { loadOfflineSave } from '../../packages/rules/src/offline.js';
@@ -26,6 +30,10 @@ export default function AuthorityApp() {
   const [roleSelection, setRoleSelection] = useState(null), [presentationBusy, setPresentationBusy] = useState(false);
   const [offlineReady, setOfflineReady] = useState(false);
   const [tutorialPrompt, setTutorialPrompt] = useState(false);
+  const local = isLocalTestHost();
+  const debug = useDebugSettings({ isLocalTestMode: local, expansionRandomKey: EXPANSION_RANDOM_KEY });
+  const [gmOpen, setGmOpen] = useState(false);
+  const gmAvailable = local && !room && !roleSelection && !tutorialPrompt && (!session || offline && !session.isTutorial);
   const lobbyRef = useRef(null), remoteRef = useRef(null), connectPromiseRef = useRef(null), connectionVersion = useRef(0);
   const serverUrl = getRuntimeServerUrl(), socketPath = getRuntimeSocketPath();
   const report = useCallback(value => { if (value?.code !== 'connection_cancelled') setError(value?.message || String(value)); }, []);
@@ -153,11 +161,13 @@ export default function AuthorityApp() {
       const record = resume ? loadOfflineSave(window.localStorage) : null;
       if (resume && !record) throw new Error('没有新格式单机存档');
       const firstBattle = window.localStorage.getItem(FIRST_BATTLE_DONE_KEY) !== '1';
+      const setup = local && !resume ? getGmSetup(debug) : null;
       const next = new OfflineSession({ record, freshStart: !resume, seed: crypto.getRandomValues(new Uint32Array(1))[0],
         id: `offline:${crypto.randomUUID()}`, storage: window.localStorage, onSaveError: report,
-        selectedRole, roleCounts, expansionKey: firstBattle ? '地神的潜影' : expansionKey });
+        selectedRole, roleCounts, expansionKey: firstBattle ? '地神的潜影' : expansionKey, ...setup });
       disconnectLobby(); setRoom(null); setOffline(true); setSession(next); setPresentationBusy(false); setRoleSelection(null);
       if (!resume) {
+        if (setup && setup.guideMode !== 'default') debug.setDebugTutorialPromptMode('default');
         try { window.localStorage.setItem(FIRST_BATTLE_DONE_KEY, '1'); } catch { /* Optional first-battle preference. */ }
       }
     } catch (failure) { report(failure); throw failure; }
@@ -167,7 +177,9 @@ export default function AuthorityApp() {
     if (!offline) { disconnectLobby(); setRoom(null); }
     setError(null);
     let done = false; try { done = window.localStorage.getItem(TUTORIAL_DONE_KEY) === '1'; } catch { /* Offer the lesson if preferences are unavailable. */ }
-    if (!done) setTutorialPrompt(true); else setRoleSelection(options);
+    const prompt = debug.activeDebugConfig.debugTutorialPromptMode;
+    if (prompt === 'show' || (prompt !== 'hide' && !done)) setTutorialPrompt(true);
+    else setRoleSelection(options);
   }
   function enterTutorial(resume = false) {
     try {
@@ -200,15 +212,26 @@ export default function AuthorityApp() {
     else audio.playOpenSound();
   }
   const uncertain = error?.includes('uncertain');
+  function openGm() {
+    if (offline) session?.setPaused(true);
+    setGmOpen(true);
+  }
+  function closeGm() {
+    setGmOpen(false);
+    if (offline) session?.setPaused(false);
+  }
   return <main>
     <style>{GLOBAL_STYLES}</style>
+    {gmAvailable && gmOpen && <GmMenu settings={debug} onClose={closeGm} onClickCapture={handleUiSfxCapture} />}
     {session ? view ? <AuthorityBattlePresentation key={view.matchId} view={view} session={session} offline={offline}
+      onOpenGm={gmAvailable && !view.status?.paused ? openGm : undefined}
       onExit={() => exit().catch(report)} onReturn={() => lobbyAction('returnRoom', {}).catch(() => {})}
       onRestart={() => offline ? startOffline({}) : lobbyAction('returnRoom', {}).catch(() => {})}
       report={report} preferences={preferences} audio={audio} onUiSfxCapture={handleUiSfxCapture}
       onPresentationBusyChange={presentationChanged} onCompleteTutorial={completeTutorial} />
       : <div className="toe-dialog" role="status">正在连接对局…</div>
       : <AuthorityLobbyPresentation room={room} playerName={name} onNameChange={changeName}
+        onOpenGm={gmAvailable ? openGm : undefined} gmEnabled={debug.localDebugMode}
         onCreateRoom={payload => { changeName(payload.name); return lobbyAction('createRoom', payload); }}
         onJoinRoom={payload => { changeName(payload.name); return lobbyAction('joinRoom', payload); }}
         onReady={ready => lobbyAction('ready', { ready })} onStart={() => lobbyAction('startGame', {})} onLeave={exit}

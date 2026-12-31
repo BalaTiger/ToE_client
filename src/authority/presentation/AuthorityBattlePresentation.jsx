@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BattleScreen } from '../../components/battle/BattleScreen';
 import { GameResultScreen } from '../../components/result/GameResultScreen';
 import { FullLogModal, PeekHandModal } from '../../components/modals';
 import { AnimOverlay } from '../../components/anim/AnimOverlay';
+import { getRevealDecision, matchesRevealDecision } from '../../components/anim/revealDecision';
 import { GodResurrectionAnim, TreasureMapAnim, RoleRevealAnim } from '../../components/anim/WinAnims';
 import { KnifeEffect, GuillotineAnim, PetrifyAnim } from '../../components/anim/DamageEffects';
 import { SanMistOverlay, SwapCupOverlay, HuntScopeOverlay, BewitchEyeOverlay } from '../../components/anim/SkillOverlays';
@@ -44,13 +45,22 @@ const PHASE_LABELS = { ACTION: '行动', DRAW_REVEAL: '探索抉择', GOD_CHOICE
   IGNITE_TORCH_DISCARD: '点燃火炬 · 选择手牌', ALBINO_CREATURE_SELECT_CARD: '白化生物 · 亮出火牌',
   ZHU_HIDE_DRAW: '幽光回溯', ZHU_HIDE_GOD: '幽光回溯', ZHU_HIDE_AI_DRAW: '幽光回溯', ZHU_HIDE_SPHINX: '幽光回溯' };
 
+function matchesQueuedDraw(view, choice) {
+  return !!choice && !!view?.draw?.card && view.matchId === choice.matchId && view.revision === choice.revision
+    && view.viewerSeat === choice.viewer && view.decision.id === choice.decisionId
+    && view.phase === 'DRAW_REVEAL' && view.draw.owner === choice.viewer
+    && view.draw.card.id === choice.cardId && !view.draw.hidden && !view.draw.forcedKeep
+    && view.decision.actions.some(item => item.type === choice.type);
+}
+
 /** Reuses the shipped coastal board. This component never creates or mutates rule state. */
 export default function AuthorityBattlePresentation({ view, session, offline, onExit, onReturn, onRestart, report,
-  preferences = {}, audio, onUiSfxCapture, onPresentationBusyChange, onCompleteTutorial }) {
+  preferences = {}, audio, onUiSfxCapture, onPresentationBusyChange, onCompleteTutorial, onOpenGm }) {
   const model = useMemo(() => ({ ...createAuthorityPresentation(view, { offline }), view }), [view, offline]);
   const emoji = useAuthorityEmoji({ session, view, offline, toDisplaySeat: model.toDisplaySeat, report });
   const layout = useBattleResponsiveLayout();
   const [submitting, setSubmitting] = useState(false), [error, setError] = useState(null);
+  const [queuedDraw, setQueuedDraw] = useState(null);
   const [selection, setSelection] = useState({ decisionId: null, indices: [] });
   const [exitConfirm, setExitConfirm] = useState(null), [showLog, setShowLog] = useState(false);
   const { active: roleRevealing, finish: finishRoleReveal } = useFreshRoleReveal({ view, freshStart: session.freshStart === true, offline });
@@ -70,13 +80,13 @@ export default function AuthorityBattlePresentation({ view, session, offline, on
     return () => clearInterval(timer);
   }, []);
   const dispatcher = useMemo(() => createAuthorityCommandDispatcher({ getView: () => session.getSnapshot(), submit: (type, payload) => session.submit(type, payload) }), [session]);
-  const send = async (type, payload = {}) => {
+  const send = useCallback(async (type, payload = {}) => {
     if (submittingRef.current || busy) return;
     submittingRef.current = true; setSubmitting(true); setError(null);
     try { await dispatcher.submit(type, payload, { decisionId: view.decision.id }); }
     catch (failure) { setError(failure.message); report?.(failure); }
     finally { submittingRef.current = false; setSubmitting(false); }
-  };
+  }, [busy, dispatcher, report, view.decision.id]);
   const has = type => view.decision.actions.some(action => action.type === type);
   const action = type => view.decision.actions.find(item => item.type === type);
   const handAction = OWN_CARD_ACTIONS.map(action).find(Boolean);
@@ -152,6 +162,32 @@ export default function AuthorityBattlePresentation({ view, session, offline, on
   const playing = !!presentation.busy || !!finalAnimation || roleRevealing;
   useEffect(() => { onPresentationBusyChange?.(playing, { matchId: view.matchId, revision: view.revision }); },
     [playing, view.matchId, view.revision, onPresentationBusyChange]);
+  // One card owns both the live reveal and the eventual static decision.
+  // Keep all other controls behind the normal playback gate.
+  const drawDecision = getRevealDecision(model.gs);
+  const liveDraw = drawDecision?.kind === 'draw-reveal' && matchesRevealDecision(presentation.anim, drawDecision)
+    ? presentation.anim : null;
+  // The reveal can finish before the server releases the decision. Keep
+  // the same choices mounted and accept one intent during that interval.
+  const waitingForServer = !offline && !presentation.busy && presentation.buffering;
+  const canChooseEarly = drawDecision?.kind === 'draw-reveal'
+    && (liveDraw ? presentation.canFinishRevealEarly : waitingForServer)
+    && !submitting && !paused && !view.tutorial && !softGuide.active && !roleRevealing && !finalAnimation && !queuedDraw;
+  const chooseEarly = type => {
+    if (!canChooseEarly || !model.hasAction(type) || submittingRef.current) return;
+    if (liveDraw && !presentation.finishRevealEarly(liveDraw._playbackId ?? liveDraw)) return;
+    setQueuedDraw({ type, matchId: view.matchId, revision: view.revision, decisionId: view.decision.id,
+      viewer: view.viewerSeat, cardId: view.draw.card.id });
+  };
+  // This effect must run after onPresentationBusyChange releases the offline
+  // clock. Online, wait for presentationReady / notBefore before sending.
+  useEffect(() => {
+    if (!queuedDraw) return;
+    const valid = matchesQueuedDraw(view, queuedDraw) && matchesQueuedDraw(session.getSnapshot(), queuedDraw);
+    if (valid && busy) return;
+    setQueuedDraw(null);
+    if (valid) send(queuedDraw.type);
+  }, [queuedDraw, busy, session, view, send]);
   const logs = presentation.visibleLog || [];
   const settlementLog = useMemo(() => showLog ? getAuthoritySettlementLog(view.events, model, presentation.visibleLog) : [],
     [showLog, view.events, model, presentation.visibleLog]);
@@ -198,7 +234,10 @@ export default function AuthorityBattlePresentation({ view, session, offline, on
         onMultiply: () => send('multiply.begin'), publicCardsManaged: true, canConfirmDiscard: !busy && selected.length === action('turn.discard')?.count,
         publicConfirm: publicAction?.type === 'hunt.loot' && !busy ? { selected: selected.length, count: publicAction.count,
           onConfirm: () => send('hunt.loot', { cardIndices: selected }) } : null }}
-      decisionLayer={<AuthorityDecisionLayer key={view.decision.id} model={model} send={send} busy={busy || !!finalAnimation} publicCardsOnBoard tutorialRefs={refs} />}
+      decisionLayer={<AuthorityDecisionLayer key={view.decision.id} model={model} send={send} busy={busy || !!finalAnimation}
+        liveDraw={liveDraw} chooseEarly={canChooseEarly ? chooseEarly : null}
+        queuedDraw={matchesQueuedDraw(view, queuedDraw) ? queuedDraw.type : null}
+        publicCardsOnBoard tutorialRefs={refs} />}
       tutorialOverlayHidden showTutorial={false} isScriptedTutorial={!!view.tutorial} pendingRoleSelection={false}
       isTutorialActionAllowed={action => action.type === 'useSkill' ? has('skill.begin') : action.type === 'selectTarget' && targetAllowed(action.pid)}
       globalStyles={GLOBAL_STYLES} battleBackgroundStyle={battleBackgroundStyle}
@@ -206,12 +245,13 @@ export default function AuthorityBattlePresentation({ view, session, offline, on
       swapBlindCardLayout={{ width: 110, height: 166, gap: 14, maxWidth: '92vw', titleFontSize: 20, hintFontSize: 15, nameFontSize: 12 }} isDisconnected={!offline && session.socket?.connected === false}
       resetDisconnectedToStart={requestExit} exitMatchConfirm={exitConfirm} setExitMatchConfirm={setExitConfirm} requestExitMatch={requestExit} returnToMainMenu={requestExit}
       confirmExitMatch={onExit} isSoloPaused={paused && !softGuide.active} setIsSoloPaused={changePaused} pauseAvailable={offline && typeof session.setPaused === 'function'}
+      onOpenGm={offline && !view.tutorial ? onOpenGm : undefined}
       handleUiSfxCapture={onUiSfxCapture} emojiEnabled={emoji.enabled} showEmojiPicker={emoji.showEmojiPicker}
       setShowEmojiPicker={emoji.setShowEmojiPicker} emojiButtonPos={emoji.emojiButtonPos} setEmojiButtonPos={emoji.setEmojiButtonPos} handleEmojiClick={emoji.handleEmojiClick} />
     <GameLayerPortal>
       {emoji.flyingEmojis.map(item => <FlyingEmoji key={item.id} {...item} onDone={emoji.onFlyingEmojiDone} />)}
       {isSpectating && <div className="toe-dialog" role="status" style={{ position: 'fixed', top: 10, left: 10, zIndex: 200, padding: '8px 14px' }}>旁观中 · 仅显示公开信息</div>}
-      <AnimOverlay anim={presentation.anim} exiting={presentation.animExiting} expansionKey={model.expansionKey}
+      <AnimOverlay anim={liveDraw ? null : presentation.anim} exiting={presentation.animExiting} paused={paused} expansionKey={model.expansionKey}
         playEndlessCorridorTunnelSound={audio?.playEndlessCorridorTunnelSound} />
       {huntRevealBadge && <HuntRevealedCardBadge card={huntRevealBadge.revealedCard} targetPid={huntRevealBadge.targetSeat} />}
       <KnifeEffect targets={presentation.knifeTargets || []} /><SanMistOverlay targets={presentation.sanTargets || []} />

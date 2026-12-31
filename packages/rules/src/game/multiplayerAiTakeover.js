@@ -5,29 +5,28 @@ import {
   copyPlayers,
 } from './coreUtils.js';
 import { resolveAiHandLimitDiscards } from './aiHandLimitDiscard.js';
-import { resolveMpTimeoutToAction } from './multiplayerTimeouts.js';
+import { resolveMpTimeoutToAction } from './aiLegacyFlow.js';
 import {
   checkWin,
   startNextTurn,
-} from './turnEngine.js';
+} from './aiTurnEngine.js';
 import {
   createHuntRevealEvent,
   createLogOnlyVisualEvent,
   createTimedOutDrawDiscardEvent,
 } from './visualEvents.js';
-import { getBestCaveDuelCardIndex } from './caveDuel.js';
-import { resolveAiPublicChoiceState } from './publicChoiceResolution.js';
+import { getBestCaveDuelCardIndex } from './aiCaveDuel.js';
+import { resolveAiPublicChoiceState } from './aiPublicChoiceResolution.js';
 import { localDisplayName } from './rotateState.js';
 import { getDecisionOwnerSeats } from './decisionContext.js';
-import { applyFx } from './effectEngine.js';
+import { applyFx } from './aiEffectEngine.js';
 import { deriveEffectDecisionState } from './effectStatePatch.js';
 import { buildTargetContinuationAbilityData, buildTargetContinuationState } from './targetContinuation.js';
 import { settlePendingZoneIncome } from './zoneCardIncome.js';
 import { createCardMoveVisualEvent } from './visualEvents.js';
-import { resolveSameAbyssState, resumeSameAbyssContinuation } from './sameAbyssResolution.js';
+import { resolveSameAbyssState, resumeSameAbyssContinuation } from './aiSameAbyss.js';
 import { aiStep } from './aiTurn.js';
-import { resolveHeadlessEtherealize, resolveHeadlessSlimeBalance } from './headlessSimulator.js';
-import { chooseAiEtherealizeRedirectTarget } from './etherealize.js';
+import { resolveAiSlimeBalance, resolveAiEtherealize, chooseAiEtherealizeRedirectTarget } from './aiReactions.js';
 import { resolveApophisTarget } from './apophisNight.js';
 
 const CURRENT_TURN_PHASES = new Set([
@@ -413,8 +412,8 @@ function resolveMpAiTakeoverDecision(
   const phase = sourceState.phase;
   if (['ETHEREALIZE_DECISION', 'ETHEREALIZE_SELECT_TARGET', 'TSG_SLIME_BALANCE'].includes(phase)) {
     const resolved = phase === 'TSG_SLIME_BALANCE'
-      ? resolveHeadlessSlimeBalance(sourceState, false)
-      : resolveHeadlessEtherealize({ ...sourceState, phase: 'ETHEREALIZE_DECISION' },
+      ? resolveAiSlimeBalance(sourceState, false)
+      : resolveAiEtherealize({ ...sourceState, phase: 'ETHEREALIZE_DECISION' },
         phase === 'ETHEREALIZE_SELECT_TARGET' ? {
           useEtherealize: true,
           redirectTargetIdx: chooseAiEtherealizeRedirectTarget(sourceState.players, sourceState.abilityData.adjacentTargets || []),

@@ -149,9 +149,4 @@ export const drawActions = {
     } },
 };
 
-export function drawTimeoutIntent(state) {
-  if (state.phase === 'DRAW_REVEAL' && state.drawReveal?.card) return { seat: drawer(state),
-    type: state.drawReveal.forcedKeep ? 'draw.keep' : 'draw.discard', payload: {} };
-  const seat = state._treasureDodge?.targets.find(index => pendingDodge(state, index));
-  return seat === undefined ? null : { seat, type: 'treasureDodge.reply', payload: { use: false } };
-}
+export { drawer, pendingDodge };

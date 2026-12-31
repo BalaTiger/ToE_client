@@ -153,7 +153,6 @@ export function HandArea({
       data-hand-composition="coastal"
       style={{
         '--toe-action-scale': desktopHand ? 1 : 1 / scaleRatio,
-        '--toe-coastal-prompt-image': `url('${buildPublicUrl('/img/ui/coastal/prompt.webp')}')`,
         '--toe-coastal-count-image': `url('${buildPublicUrl('/img/ui/coastal/hand-count.webp')}')`,
         padding: isMobile
           ? `${mobileCssPx(10)}px ${mobileCssPx(10)}px`
@@ -341,6 +340,8 @@ export function HandArea({
             <div
               key={c.id}
               data-self-hand-card
+              data-playable={clickable}
+              data-worship={(canWorshipNow && clickable) || undefined}
               data-self-hand-card-id={c.id}
               data-hand-fan-card={desktopHand ? '' : undefined}
               ref={el => {
@@ -365,7 +366,7 @@ export function HandArea({
                 onClick={clickable ? () => handleMyCardClick(i) : undefined}
                 disabled={visuallyDisabled}
                 selected={isSel}
-                highlight={isMatch || canWorshipNow || canUpgradeNow || isAlbinoFireCard}
+                highlight={isMatch || canUpgradeNow || isAlbinoFireCard}
                 godLevel={visualMe.godName === c.godKey ? visualMe.godLevel : 0}
                 compact={mobileHandUsesCompact}
                 holderId={0}
@@ -392,9 +393,9 @@ export function HandArea({
                   data-hand-card-hint
                   style={{
                     ...handCardHintStyle,
-                    color: '#cdb0ea',
-                    background: '#0a0412',
-                    border: '1px solid #7040aa',
+                    color: '#dec693',
+                    background: '#101415',
+                    border: '1px solid #796346',
                   }}
                 >
                   ⛧ 点击信仰

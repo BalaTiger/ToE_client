@@ -6,6 +6,16 @@ import { projectMatch } from '../../../packages/rules/src/authority/view';
 import { migratedActions } from '../../../packages/rules/src/authority/coverage';
 function view(props = {}) { return { viewerSeat: 0, players: [{ seat: 0, hp: 7 }], decision: { actions: [{ type: 'turn.rest' }] }, ...props }; }
 describe('authority soft-guide pause ownership', () => {
+  it('can hide or replay a local lesson without changing device progress', () => {
+    const storage = { getItem: vi.fn(), setItem: vi.fn() };
+    for (const guideMode of ['show', 'hide']) {
+      const session = { guideMode, setPaused: vi.fn() };
+      const controller = createSoftGuideController(session, storage);
+      expect(controller.update(view(), { offline: true, busy: false })).toBe(guideMode === 'show' ? 'rest' : null);
+      controller.dispose();
+    }
+    expect(storage.setItem).not.toHaveBeenCalled();
+  });
   it('uses the real ordinary rest action and public flipped state for both lessons', () => {
     let record = createTutorialRecord('hunter', { now: 0 }); record.state.players[0].hp = 7;
     const snapshot = () => projectMatch(record, { permission: 'player', seat: 0 }, { actions: migratedActions,

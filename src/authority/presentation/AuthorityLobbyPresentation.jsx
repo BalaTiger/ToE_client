@@ -38,7 +38,7 @@ function WithLocalAudio(props) {
 }
 
 function LobbyContent({ room, playerName, onNameChange, onCreateRoom, onJoinRoom, onReady, onStart, onLeave,
-  onOffline, onTutorial, onListRooms, onSetPrivacy, onSpectate, error, busy = false, onDismissError, preferences, audio, onUiSfxCapture }) {
+  onOffline, onTutorial, onOpenGm, gmEnabled, onListRooms, onSetPrivacy, onSpectate, error, busy = false, onDismissError, preferences, audio, onUiSfxCapture }) {
   const { w, h } = useWindowSize();
   const [name, setName] = useState(() => playerName?.trim() || storedName());
   const [renameInput, setRenameInput] = useState('');
@@ -117,6 +117,7 @@ function LobbyContent({ room, playerName, onNameChange, onCreateRoom, onJoinRoom
     <StartScreen vw={w} vh={h} toasts={notice ? [{ id: 'lobby-notice', text: notice }] : []}
       startNewGame={() => run(() => onOffline({ resume: false }))}
       onTutorial={onTutorial}
+      onOpenGm={!onlineOpen && !modal && !blocked ? onOpenGm : undefined} gmEnabled={gmEnabled}
       onResumeGame={storedFlag('toe.offline.v2') ? () => run(() => onOffline({ resume: true })) : undefined}
       handleMultiplayer={() => setOnlineOpen(true)} multiLoading={blocked}
       onOpenAbout={() => setModal('about')} onOpenRoadmap={() => setModal('roadmap')}

@@ -8,7 +8,7 @@ import { SailingTorchMist } from './SailingSpray';
 
 // The hand stays in scene Gamma; the matched flame is a viewport sibling above
 // ordinary gameplay, below the overlay host. Both are in the landscape iframe.
-export function CoastalTorch({ paused = false, sceneShake, sailingEnabled = false, sailingActive = false, sailingPaused = false }) {
+export function CoastalTorch({ focus, paused = false, sceneShake, sailingEnabled = false, sailingActive = false, sailingPaused = false }) {
   const anchorRef = useRef(null);
   const viewportRef = useRef(null);
   const flamePositionRef = useRef(null);
@@ -68,7 +68,7 @@ export function CoastalTorch({ paused = false, sceneShake, sailingEnabled = fals
     </div>
     <GameLayerPortal layer="flame">
       <div ref={viewportRef} className="toe-coastal-torch-light-viewport" aria-hidden="true">
-        <div ref={flamePositionRef} className="toe-coastal-torch-light-position">
+        <div ref={flamePositionRef} data-battle-focus={focus} className="toe-coastal-torch-light-position">
           <TorchFlame paused={paused} occluded={occluded} style={{ inset: 0, width: '100%', height: '100%' }} />
         </div>
       </div>

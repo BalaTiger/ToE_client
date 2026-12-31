@@ -2,6 +2,7 @@ import { createQueueAnimationTransaction } from '../game/animationTransaction';
 import { statEventsToAnimQueue, validateStatAnimationContinuity } from '../game/statEvents';
 import { consumeVisualLogEntries, createVisualLogEntries } from '../game/visualEventLogs';
 import { buildEarthquakeAnimStep } from '../game/visualEvents';
+import { ANIM_STEP_GAP } from '../components/anim/constants';
 
 const STAT_KINDS = new Set(['HP_LOSS', 'HP_GAIN', 'SAN_LOSS', 'SAN_GAIN', 'HP_SAN_LOSS', 'HP_SAN_GAIN', 'PLAYER_DEFEATED']);
 const nameAt = (players, seat) => players[seat]?.name || '角色';
@@ -83,7 +84,7 @@ export function createAuthorityAnimationTransaction(events, model, previousState
   };
   const queue = [];
   const eventIds = [];
-  for (const event of events) {
+  for (const [index, event] of events.entries()) {
     if (!event?.id) continue;
     const seat = model.toDisplaySeat(event.seat);
     const name = nameAt(players, seat);
@@ -475,18 +476,29 @@ export function createAuthorityAnimationTransaction(events, model, previousState
       }
       message = `${name} 的 ${event.card.name || '牌'} ${
         { hand: '收入手牌', discard: '进入弃牌堆', zone: '进入区域', godZone: '进入邪神区' }[event.destination]}`;
-      steps = [commitTransfer({ type: 'CARD_TRANSFER',
+      const transfer = { type: 'CARD_TRANSFER',
         sourceAnchor: event.source === 'reveal' ? 'reveal' : event.source === 'generated' ? 'playerArea' : 'hand',
         fromPid: seat, dest: event.destination === 'hand' ? 'player' : event.destination,
-        toPid: seat, count: 1, cards: [event.card], faceUp: true },
-      before, presentationPlayers, { discardBefore, discardAfter: presentationDiscard })];
+        toPid: seat, count: 1, cards: [event.card], faceUp: true };
+      const move = commitTransfer(transfer, before, presentationPlayers, { discardBefore, discardAfter: presentationDiscard });
+      // Only an immediately adjacent receipt authorizes one continuous flight
+      // across the keep log's gap. The hand still changes at the original cue.
+      const keep = events[index - 1], announcement = queue.at(-1);
+      if (transfer.sourceAnchor === 'reveal' && transfer.dest === 'player' && event.card.id != null
+        && keep?.type === 'cardRevealed' && keep.reason === 'keep' && keep.seat === event.seat
+        && keep.card?.id === event.card.id && keep.id && announcement?.visualEventId === keep.id) {
+        const incomeFlight = { ...transfer, flightDurationMs: ANIM_STEP_GAP + move.visualTimeline[0].atMs };
+        announcement.incomeFlight = incomeFlight;
+        move.incomeFlight = incomeFlight;
+      }
+      steps = [move];
     } else if (event.type === 'cardRevealed' && event.card && event.reason === 'destroyed' && players[seat]) {
       message = `${name} 的 ${event.card.name || '牌'} 消散`;
       steps = [{ type: 'DISCARD', sourceAnchor: 'reveal', destination: 'destroyed', card: event.card, cards: [event.card], count: 1 }];
     } else if (event.type === 'cardRevealed' && event.card && event.reason === 'keep' && players[seat]) {
       // keep can suspend for a further rule decision before income, so a keep
       // announcement alone does not authorize a premature flight into a hand.
-      message = `${name} ${event.reason === 'keep' ? '保留' : '销毁'} ${event.card.name || '公开牌'}`;
+      message = `${name} 保留 ${event.card.name || '公开牌'}`;
     } else if (['cardRevealed', 'sphinxRevealed'].includes(event.type) && event.card && players[seat]) {
       message = `${name} 亮出 ${event.card.name || event.card.key || '一张牌'}`;
       steps = [{ type: event.reason === 'hunt' ? 'HUNT_REVEAL_CARD' : 'DRAW_CARD', card: event.card, triggerName: name, targetPid: seat,

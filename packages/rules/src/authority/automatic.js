@@ -51,10 +51,20 @@ function advanceEnd(state) {
     _authorityEnd: { ...state._authorityEnd, cursor: state._authorityEnd.cursor + 1 } };
 }
 
+// A new end-turn cue can share a stat boundary with the preceding card
+// receipt. Preserve that causal order even if neither changes HP or SAN.
+function priorPresentationIds(state) {
+  return [
+    ...(state._visualEvents || []).map(event => event.id).filter(Boolean),
+    ...(state._pendingPublicEvents || []).map((event, index) => event.presentationEventId || `pending:${index}`),
+  ];
+}
+
 function appendPresentationCue(state, event) {
   if (!event) return state;
   return { ...state, _visualEvents: [...(state._visualEvents || []), {
     ...event, presentationAfterStatIds: collectFreshPresentationStats({}, state).map(stat => stat.id),
+    presentationAfterEventIds: [...(event.presentationAfterEventIds || []), ...priorPresentationIds(state)],
   }] };
 }
 function semanticCue(state, type, owner) {
@@ -82,10 +92,7 @@ function appendAuthorityDrawEvent(before, after, result, owner, reason = 'draw')
   return { ...after, _visualEvents: [...prior, ...events.map(event => ({
     ...event, presentationReason: reason,
     ...(event.id === draw.id ? { presentationBeforeEventIds: causedEventIds } : {}),
-    presentationAfterEventIds: [
-      ...(before._visualEvents || []).map(priorEvent => priorEvent.id).filter(Boolean),
-      ...(before._pendingPublicEvents || []).map((priorEvent, index) => priorEvent.presentationEventId || `pending:${index}`),
-    ],
+    presentationAfterEventIds: priorPresentationIds(before),
     presentationAfterStatIds: collectFreshPresentationStats({}, before).map(stat => stat.id),
     ...(result.blindZoneIdentity ? { blindZoneIdentity: true } : {}),
   }))] };
@@ -101,8 +108,7 @@ function startAuthorityTurn(state) {
   const visuals = [...new Map([...(state._visualEvents || []), ...(next._visualEvents || [])]
     .filter(event => event?.id).map(event => [event.id, event])).values()];
   const priorIds = new Set((state._visualEvents || []).map(event => event.id));
-  const priorEvents = [...priorIds, ...(state._pendingPublicEvents || [])
-    .map((event, index) => event.presentationEventId || `pending:${index}`)];
+  const priorEvents = priorPresentationIds(state);
   // A fatal turn opening can recursively start another turn in this command.
   // Keep each banner and its wake-ups after the preceding turn's settlement.
   const openings = new Map();
