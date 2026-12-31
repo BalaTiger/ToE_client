@@ -84,9 +84,10 @@ export default function AuthorityApp() {
   const establishLobby = useCallback(async () => {
     if (lobbyRef.current?.connected) return lobbyRef.current;
     const version = connectionVersion.current, storage = window.sessionStorage, prior = storage.getItem('toe.identity.v2');
-    let response = await fetch(`${serverUrl}/v2/identity`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    const identityUrl = `${serverUrl}/api/v2/identity`;
+    let response = await fetch(identityUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(prior ? { identityToken: prior } : {}) });
-    if (prior && response.status === 401) response = await fetch(`${serverUrl}/v2/identity`, {
+    if (prior && response.status === 401) response = await fetch(identityUrl, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     if (!response.ok) throw new Error('无法连接房间服务，请稍后重试');
     const identity = await response.json();

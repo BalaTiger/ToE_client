@@ -236,6 +236,7 @@ describe('authority root controller', () => {
   it('uses signed v2 lobby APIs for names, public rooms, privacy, ready and start', async () => {
     const rooms = [{ code: 'ABC123', count: 2, max: 12 }]; transport.responses.set('listRooms', { ok: true, result: { rooms } });
     expect(await lobby().onListRooms()).toEqual(rooms);
+    expect(fetch).toHaveBeenCalledWith('http://127.0.0.1:3002/api/v2/identity', expect.objectContaining({ method: 'POST' }));
     await lobby().onCreateRoom({ name: '同伴', botCount: 2 });
     await lobby().onJoinRoom({ code: 'ABC123', name: '同伴' });
     await lobby().onSetPrivacy(false); await lobby().onReady(true); await lobby().onStart();
