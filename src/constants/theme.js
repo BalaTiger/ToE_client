@@ -30,13 +30,22 @@ export const BATTLE_BACKGROUND_BY_EXPANSION = {
   '析骨为柴': '/img/bg/battle/bone_fuel.webp',
 };
 
+const warmBattleTheme = {
+  ...BOARD_THEME_BY_EXPANSION['地神的潜影'],
+  tintTop: 'rgba(6,4,3,0.48)',
+  tintBottom: 'rgba(7,4,2,0.66)',
+  bg: '#0a0705',
+  accent: '#7a5324',
+};
+
 export const BATTLE_THEME_BY_EXPANSION = {
+  '先贤的馈赠': warmBattleTheme,
+  '析骨为柴': warmBattleTheme,
   '地神的潜影': {
-    ...BOARD_THEME_BY_EXPANSION['地神的潜影'],
-    tintTop: 'rgba(6,4,3,0.48)',
-    tintBottom: 'rgba(7,4,2,0.66)',
-    bg: '#0a0705',
-    accent: '#7a5324',
+    ...warmBattleTheme,
+    // The cave artwork already includes its vignette and torch falloff.
+    tintTop: 'rgba(6,4,3,0.12)',
+    tintBottom: 'rgba(7,4,2,0.25)',
   },
   '群星呼唤': {
     ...BOARD_THEME_BY_EXPANSION['群星呼唤'],
