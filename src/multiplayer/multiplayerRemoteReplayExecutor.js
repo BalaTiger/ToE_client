@@ -10,6 +10,10 @@ import {
   ANIMATION_QUEUE_AUTHORITY,
   compileFreshVisualEventQueue,
 } from '../game/visualEventTransactionCompiler';
+import {
+  isResolvedMpHuntWaitState,
+  rememberMpHuntRevealConfirmation,
+} from './multiplayerHuntReplayGuard';
 
 const ANIMATED_REPLAY_TYPES = new Set([
   MP_REMOTE_REPLAY.ROLE_REVEAL,
@@ -17,6 +21,48 @@ const ANIMATED_REPLAY_TYPES = new Set([
   MP_REMOTE_REPLAY.START_ANIM,
   MP_REMOTE_REPLAY.ANIM_QUEUE,
 ]);
+
+// Socket.IO preserves delivery order on this connection. A new animated full
+// snapshot supersedes the earlier plain snapshot, while subsequent plain
+// decisions must remain after the FIFO replay. Remember only exact animated
+// packets so a duplicate cannot retire that later decision. There is no wire
+// sequence number: phases and turn numbers cannot determine packet freshness.
+const RECENT_ANIMATED_RAW_LIMIT = 16;
+
+export function preserveSharedBurySelection(previous, incoming) {
+  const ad = previous?.abilityData, next = incoming?.abilityData;
+  if (previous?.phase !== 'BURY_ALIVE_SELECT' || incoming?.phase !== 'BURY_ALIVE_SELECT'
+    || incoming.gameOver || !ad?.buryAliveId || ad.buryAliveId !== next?.buryAliveId
+    || previous._mpMatchId !== incoming._mpMatchId || previous._turnKey !== incoming._turnKey
+    || next.buryAliveChoices?.[0] || ad.buryAliveSelectedIndex == null) return incoming;
+  const selected = previous.players?.[0]?.hand?.[ad.buryAliveSelectedIndex];
+  const index = selected?.id == null ? -1 : (incoming.players?.[0]?.hand || []).findIndex(card => card.id === selected.id);
+  return index < 0 ? incoming : { ...incoming, abilityData: { ...next, buryAliveSelectedIndex: index } };
+}
+
+function getWireValueSignature(value) {
+  // Canonical JSON matches wire values even when object keys are reordered.
+  // Store bounded strings rather than mutable snapshots or lossy hashes.
+  return JSON.stringify(value, (_key, value) => (
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+      : value
+  ));
+}
+
+function getAnimatedRawSignature(rawState) {
+  return getVisualEventIdsFromState(rawState).length
+    ? getWireValueSignature(rawState)
+    : null;
+}
+
+function rememberAnimatedRawSignature(signature, context) {
+  if (!signature || !context.recentMpAnimatedRawSignaturesRef) return;
+  const recent = context.recentMpAnimatedRawSignaturesRef.current || [];
+  context.recentMpAnimatedRawSignaturesRef.current = [
+    ...recent.slice(-(RECENT_ANIMATED_RAW_LIMIT - 1)), signature,
+  ];
+}
 
 export function isMultiplayerReplayBusy({
   roleRevealAnim,
@@ -84,6 +130,7 @@ export function getMultiplayerReplayStateSignature(state) {
 
 function enqueuePendingRawState(rawState, replayAction, context) {
   if (ANIMATED_REPLAY_TYPES.has(replayAction?.type)) {
+    context.pendingMpLatestStateRawRef.current = null;
     context.pendingMpRawQueueRef.current = [
       ...context.pendingMpRawQueueRef.current,
       rawState,
@@ -192,6 +239,7 @@ export function applyMultiplayerReplayAction(
 export function processIncomingMultiplayerStateSync({
   rawState,
   allowBuffer = true,
+  replayingQueuedAnimation = false,
   currentState,
   roleRevealAnim,
   anim,
@@ -200,8 +248,8 @@ export function processIncomingMultiplayerStateSync({
 }) {
   if (!rawState) return 'ignored';
   const myIndex = context.myPlayerIndexRef.current;
-  const rotatedState = rotateGsForViewer(rawState, myIndex);
   const previousState = context.latestGsRef.current || currentState;
+  const rotatedState = preserveSharedBurySelection(previousState, rotateGsForViewer(rawState, myIndex));
   // A replay delta can intentionally keep the public game state unchanged and
   // carry only a newly-created visual event (endless corridor and CTH rest
   // draws both use this shape).  Do not let the stale-state fast path discard
@@ -209,6 +257,13 @@ export function processIncomingMultiplayerStateSync({
   // missing presentation on remote clients.
   const hasFreshVisualEvents = getVisualEventIdsFromState(rotatedState)
     .some(id => !context.consumedVisualEventIdsRef.current.has(id));
+  // Preserve a target animation accepted before its confirmation in the FIFO.
+  // New inbound and cached plain waits may not reopen that resolved prompt,
+  // even while its accepted reveal is queued or playing.
+  if (isResolvedMpHuntWaitState(
+    rotatedState,
+    context.completedMpHuntRevealPromptIdsRef?.current,
+  ) && !(!allowBuffer && replayingQueuedAnimation && hasFreshVisualEvents)) return 'ignored';
   const localIsTerminal = !!previousState?.gameOver
     || previousState?.phase === 'GOD_RESURRECTION';
   const incomingIsTerminal = !!rotatedState?.gameOver
@@ -217,6 +272,7 @@ export function processIncomingMultiplayerStateSync({
   if (previousState?.gameOver && rotatedState?.gameOver) return 'ignored';
   if (
     !hasFreshVisualEvents
+    && !rotatedState.gameOver
     && previousState
     && rotatedState._turnKey === previousState._turnKey
     && rotatedState.currentTurn === previousState.currentTurn
@@ -225,12 +281,27 @@ export function processIncomingMultiplayerStateSync({
       <= (previousState.log?.length || 0)
     && getMultiplayerReplayStateSignature(rotatedState)
       === getMultiplayerReplayStateSignature(previousState)
+    // Same phase/log length is insufficient for decision snapshots: a new
+    // prompt or revealed card can share already-consumed visual event IDs.
+    // Compare complete wire decision values; allow the planner to apply them
+    // without replaying those consumed events.
+    && getWireValueSignature(rotatedState.abilityData || {})
+      === getWireValueSignature(previousState.abilityData || {})
+    && getWireValueSignature(rotatedState.drawReveal || null)
+      === getWireValueSignature(previousState.drawReveal || null)
   ) {
     return 'ignored';
   }
   if (
     context.mpOpeningRoleRevealPendingRef.current
     && !rotatedState.gameOver
+  ) {
+    return 'ignored';
+  }
+  const incomingSignature = allowBuffer ? getAnimatedRawSignature(rawState) : null;
+  if (
+    incomingSignature
+    && context.recentMpAnimatedRawSignaturesRef?.current?.includes(incomingSignature)
   ) {
     return 'ignored';
   }
@@ -242,19 +313,32 @@ export function processIncomingMultiplayerStateSync({
     buildFullHandSwapTransferQueueFromLogs,
     consumedVisualEventIds: context.consumedVisualEventIdsRef.current,
   });
+  // Record on acceptance, before buffering: the visible state can remain in
+  // HUNT_WAIT_REVEAL until this confirmation's presentation finishes.
+  rememberMpHuntRevealConfirmation(
+    rotatedState,
+    context.completedMpHuntRevealPromptIdsRef?.current,
+  );
+  if (allowBuffer && ANIMATED_REPLAY_TYPES.has(replayAction?.type)) {
+    rememberAnimatedRawSignature(incomingSignature, context);
+  }
   if (
     allowBuffer
-    && isMultiplayerReplayBusy({
+    && (context.pendingMpRawQueueRef.current.length > 0 || isMultiplayerReplayBusy({
       roleRevealAnim,
       anim,
       animExiting,
       animQueueRef: context.animQueueRef,
       pendingGsRef: context.pendingGsRef,
-    })
+    }))
   ) {
     enqueuePendingRawState(rawState, replayAction, context);
     return 'buffered';
   }
+  // This is a newer direct delivery, not our own replay drain. Any earlier
+  // cached plain snapshot has been superseded. Draining must preserve the
+  // later plain decision which arrived after the queued animated packet.
+  if (allowBuffer) context.pendingMpLatestStateRawRef.current = null;
   context.receivedGsRef.current = true;
   context.animQueueRef.current = [];
   context.pendingGsRef.current = null;

@@ -21,6 +21,20 @@ describe('fixed functional UI gallery', () => {
   });
 
   it.each([
+    ['battle', 'hand'], ['target-hunt', 'target'], ['battle-camera', 'explore'],
+    ['impact-san', 'event'], ['battle-ai', 'observe'],
+  ])('gives %s the correct visual emphasis without duplicating the target prompt', (id, focus) => {
+    const scene = VisualGallery.scenes.find(item => item[0] === id);
+    const html = renderToString(<GalleryScenePreview scene={scene} expansionKey="地神的潜影" onAction={() => {}} onScene={() => {}} />);
+    expect(html).toContain(`data-battle-focus="${focus}"`);
+    expect(html.match(/data-ui-dialog="target-select"/g) || []).toHaveLength(focus === 'target' ? 1 : 0);
+    if (focus === 'target') {
+      expect(html).toContain('追捕 · 选择一名目标角色');
+      expect(html).toContain('取消');
+    }
+  });
+
+  it.each([
     ['群星呼唤', 'toeDrawBackgroundSea', '50% 32%'],
     ['地神的潜影', 'toeDrawBackgroundWalk', '50% 48%'],
     ['未知主题', 'toeDrawBackgroundWalk', '50% 48%'],

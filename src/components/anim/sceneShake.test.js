@@ -1,11 +1,20 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EARTHQUAKE_SHAKE_CYCLE_MS, EARTHQUAKE_SHAKE_DURATION_MS, EARTHQUAKE_SHAKE_STEPS, getSceneShakeSpec } from './sceneShake';
 
 describe('scene shake specifications', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it.each([['HP_DAMAGE', 350, 195], ['SAN_DAMAGE', 460, 255]])('synchronizes one %s impulse with the stat commit', (type, delay, duration) => {
+    const event = { type, hitIndices: [0, 2] };
+    const spec = getSceneShakeSpec(event);
+    expect(spec.timing).toMatchObject({ delay, duration, iterations: 1, fill: 'none' });
+    expect(spec.keyframes.at(-1).transform).toBe('translate(0px, 0px)');
+    expect(getSceneShakeSpec({ ...event, impactAtMs: 0 }).timing.delay).toBe(0);
+    expect(getSceneShakeSpec({ ...event, impactAtMs: 217 }).timing.delay).toBe(217);
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) });
+    expect(getSceneShakeSpec(event)).toBeNull();
+  });
   it.each([
-    ['HP_DAMAGE', 380, 380, 0],
-    ['SAN_DAMAGE', 380, 280, 0],
-    ['GUILLOTINE', 2000, 220, 120],
+    ['GUILLOTINE', 220, 220, 120],
     ['EARTHQUAKE', 1250, 2500, 0],
     ['BURROWING_WORM', 1250, 1620, 0],
   ])('preserves the %s curve and active window', (type, curveDuration, activeDuration, delay) => {
@@ -30,7 +39,7 @@ describe('scene shake specifications', () => {
   it('waits for guillotine snapshots without delaying other events', () => {
     expect(getSceneShakeSpec({ type: 'GUILLOTINE', hitIndices: [1] }, false)).toBeNull();
     expect(getSceneShakeSpec({ type: 'GUILLOTINE', hitIndices: [1] }, true)).not.toBeNull();
-    expect(getSceneShakeSpec({ type: 'HP_DAMAGE', hitIndices: [1] }, false)).not.toBeNull();
+    expect(getSceneShakeSpec({ type: 'HP_DAMAGE', hitIndices: [1] }, false).timing.delay).toBe(350);
     expect(getSceneShakeSpec({ type: 'EARTHQUAKE' }, false)).not.toBeNull();
   });
 
@@ -44,7 +53,7 @@ describe('scene shake specifications', () => {
   });
 
   it('leaves local effects and absent events out of the scene controller', () => {
-    for (const type of ['VOLCANO', 'GEOMAGNETIC_REVERSAL', 'DEATH', 'HP_HEAL', 'UNKNOWN']) {
+    for (const type of ['VOLCANO', 'GEOMAGNETIC_REVERSAL', 'DEATH', 'HP_HEAL', 'SAN_HEAL', 'UNKNOWN']) {
       expect(getSceneShakeSpec({ type, hitIndices: [0] })).toBeNull();
     }
     expect(getSceneShakeSpec(null)).toBeNull();

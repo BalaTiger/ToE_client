@@ -10,6 +10,7 @@ import {
   startCaveDuelSoundSequence,
 } from '../audio/caveDuelSoundSequence';
 import { startTrackEndFadeMonitor } from '../audio/trackEndFadeMonitor';
+import { playStatImpactSound } from '../audio/statImpactSound';
 
 function createGameAudio(path) {
   const audio = new Audio();
@@ -371,9 +372,11 @@ export function useGameAudio(isBattleScreen, expansionKey = '地神的潜影', {
     const volcanoCooldownPlayers = Array.from({ length: VOLCANO_AUDIO_POOL_SIZE }, () =>
       createGameAudio('sounds/SE/earthShadow/volcano/volcano_cooldown.mp3')
     );
-    const hpDamageVariants = Array.from({ length: 6 }, (_, i) =>
-      createGameAudio(`sounds/SE/common/combat/hpDamageVariants/hpDamage${i + 1}.mp3`)
-    );
+    // Attack peaks of the six short clips (10ms RMS windows), in file order.
+    const hpDamageVariants = [60, 30, 60, 90, 50, 90].map((impactOffsetMs, i) => ({
+      audio: createGameAudio(`sounds/SE/common/combat/hpDamageVariants/hpDamage${i + 1}.mp3`),
+      impactOffsetMs,
+    }));
     const hpRecoverVariants = Array.from({ length: 5 }, (_, i) =>
       createGameAudio(`sounds/SE/common/combat/hpRecoverVariants/hpRecover${i + 1}.mp3`)
     );
@@ -466,7 +469,7 @@ export function useGameAudio(isBattleScreen, expansionKey = '地神的潜影', {
     volcanoAudios.forEach(audio => {
       audio.volume = 0;
     });
-    hpDamageVariants.forEach(audio => {
+    hpDamageVariants.forEach(({ audio }) => {
       audio.volume = 0.7;
     });
     sanDamageVariants.forEach(({ audio }) => {
@@ -559,7 +562,7 @@ export function useGameAudio(isBattleScreen, expansionKey = '地神的潜影', {
       sfxStopTimersRef.current = {};
       Object.values(sfxFadeFramesRef.current).forEach(frame => cancelAnimationFrame(frame));
       sfxFadeFramesRef.current = {};
-      [main, battleEarth, battleStars, open, close, apophisEclipse, throwStoneThrow, throwStoneRolling, endlessCorridorTunnel, earthquake, geomagneticReversal, startledBats, ...nightWindVariants, igniteTorchFire, rope, droplet, semiMaterialBg, semiMaterialCharge, semiMaterialGlass, ...burrowingWormEarthPlayers, ...burrowingWormDrillPlayers, burrowingWormAttack, snakeTrapHiss, ...snakeTrapAttackPlayers.flat(), cthRlyehDream, godPowerBlocked, ...tsgSlimePopVariants, ...tsgSlimeCreateVariants, ...oneCardShiftVariants.map(({ audio }) => audio), multiCardShift, diceRoll, turnStart, skillHunt, skillSwap, skillBewitch, godHighlight, vritraImmortalReveal, positiveCardFlip, neutralCardFlip, negativeCardFlip, caveDuelBg, caveDuelWin, caveDuelLose, wheelSpin, blackGoatRun, ...blackGoatPulseVariants, ...guillotineDeathVariants.map(({ audio }) => audio), ...petrifyDeathVariants, ...volcanoAudios, ...hpDamageVariants, ...sanDamageVariants.map(({ audio }) => audio), ...hpRecoverVariants, ...sanRecoverVariants].forEach(audio => {
+      [main, battleEarth, battleStars, open, close, apophisEclipse, throwStoneThrow, throwStoneRolling, endlessCorridorTunnel, earthquake, geomagneticReversal, startledBats, ...nightWindVariants, igniteTorchFire, rope, droplet, semiMaterialBg, semiMaterialCharge, semiMaterialGlass, ...burrowingWormEarthPlayers, ...burrowingWormDrillPlayers, burrowingWormAttack, snakeTrapHiss, ...snakeTrapAttackPlayers.flat(), cthRlyehDream, godPowerBlocked, ...tsgSlimePopVariants, ...tsgSlimeCreateVariants, ...oneCardShiftVariants.map(({ audio }) => audio), multiCardShift, diceRoll, turnStart, skillHunt, skillSwap, skillBewitch, godHighlight, vritraImmortalReveal, positiveCardFlip, neutralCardFlip, negativeCardFlip, caveDuelBg, caveDuelWin, caveDuelLose, wheelSpin, blackGoatRun, ...blackGoatPulseVariants, ...guillotineDeathVariants.map(({ audio }) => audio), ...petrifyDeathVariants, ...volcanoAudios, ...hpDamageVariants.map(({ audio }) => audio), ...sanDamageVariants.map(({ audio }) => audio), ...hpRecoverVariants, ...sanRecoverVariants].forEach(audio => {
         try {
           audio.pause();
           audio.currentTime = 0;
@@ -714,26 +717,17 @@ export function useGameAudio(isBattleScreen, expansionKey = '地神的潜影', {
     const variant = variants[Math.floor(Math.random() * variants.length)];
     const audio = variant?.audio || variant;
     if (!audio) return;
-    const impactOffsetMs = Number.isFinite(variant?.impactOffsetMs) ? variant.impactOffsetMs : 0;
-    const impactDelayMs = Number.isFinite(options.impactDelayMs) ? options.impactDelayMs : 0;
-    const startAt = Math.max(0, (impactOffsetMs - impactDelayMs) / 1000);
-    const delayMs = Math.max(0, impactDelayMs - impactOffsetMs);
-    const play = () => {
-      try {
-        audio.pause();
-        audio.currentTime = startAt;
-        audio.play().catch(() => { });
-      } catch { /* ignore */ }
-    };
-    if (delayMs > 0) {
-      const timer = setTimeout(play, delayMs);
-      return () => clearTimeout(timer);
+    if (Number.isFinite(variant.impactOffsetMs) && Number.isFinite(options.impactDelayMs)) {
+      return playStatImpactSound(audio, variant.impactOffsetMs, options.impactDelayMs);
     }
-    play();
-    return undefined;
+    try {
+      audio.pause();
+      audio.currentTime = 0;
+      audio.play().catch(() => {});
+    } catch { /* ignore */ }
   }, [noteUserGesture]);
 
-  const playHpDamageSound = useCallback(() => playVariantSfx('hpDamage'), [playVariantSfx]);
+  const playHpDamageSound = useCallback(options => playVariantSfx('hpDamage', options), [playVariantSfx]);
   const playSanDamageSound = useCallback(options => playVariantSfx('sanDamage', options), [playVariantSfx]);
   const playHpRecoverSound = useCallback(() => playVariantSfx('hpRecover'), [playVariantSfx]);
   const playSanRecoverSound = useCallback(() => playVariantSfx('sanRecover'), [playVariantSfx]);

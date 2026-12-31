@@ -31,6 +31,7 @@ function mountFlip(props) {
     return [state[index], value => { state[index] = value; }];
   });
   vi.spyOn(React, 'useRef').mockImplementation(initial => refs[refIndex++] ||= { current: initial });
+  vi.spyOn(React, 'useMemo').mockImplementation(compute => compute());
   vi.spyOn(React, 'useEffect').mockImplementation((setup, deps) => {
     const index = effectIndex++;
     const previous = effects[index];
@@ -55,12 +56,12 @@ function mountFlip(props) {
   };
 }
 
-it('shows decisions after 850ms of the central flip, never during deck travel, without settling the moving card', () => {
+it('enables decisions 510ms into the flip, never during deck travel, without settling the moving card', () => {
   const flip = mountFlip({ card: { id: 'area', isZone: true }, earlyActions: true, children: <button>收入手牌</button> });
   expect(flip.render().props['data-card-reveal-actions-ready']).toBeUndefined();
   vi.advanceTimersByTime(650);
   expect(flip.render().props['data-card-reveal-actions-ready']).toBeUndefined();
-  vi.advanceTimersByTime(849);
+  vi.advanceTimersByTime(509);
   expect(flip.render().props['data-card-reveal-actions-ready']).toBeUndefined();
   vi.advanceTimersByTime(1);
   const ready = flip.render();
@@ -72,6 +73,24 @@ it('shows decisions after 850ms of the central flip, never during deck travel, w
   vi.advanceTimersByTime(400);
   expect(vi.getTimerCount()).toBe(0);
   expect(flip.render().props['data-card-reveal-settled']).toBeUndefined();
+  flip.unmount();
+});
+
+it('freezes both the flight and the time to first choice while paused', () => {
+  const flip = mountFlip({ card: { id: 'area', isZone: true }, earlyActions: true, children: <button>收入手牌</button> });
+  flip.render();
+  vi.advanceTimersByTime(420);
+  flip.render({ paused: true });
+  vi.advanceTimersByTime(5000);
+  expect(flip.render({ paused: false }).props.children.type.name).toBe('CardDrawFlight');
+  vi.advanceTimersByTime(230);
+  flip.render();
+  vi.advanceTimersByTime(310);
+  flip.render({ paused: true });
+  vi.advanceTimersByTime(5000);
+  expect(flip.render({ paused: false }).props['data-card-reveal-actions-ready']).toBeUndefined();
+  vi.advanceTimersByTime(200);
+  expect(flip.render().props['data-card-reveal-actions-ready']).toBe('true');
   flip.unmount();
 });
 

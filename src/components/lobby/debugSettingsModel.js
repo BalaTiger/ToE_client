@@ -144,3 +144,39 @@ export function getExpansionDefaults(expansionKey) {
     godKey: getDebugGodKeysForSelection(selectedExpansionKey, selectedDeckExpansionKey)?.[0] || null,
   };
 }
+
+// Revalidate saved choices against the current deck, including after a content update.
+export function resolveGmSettings(settings = {}) {
+  const { expansionOptions, selectedExpansionKey, selectedDeckExpansionKey } = getDebugExpansionSelection(settings.debugExpansionKey);
+  const { zoneCards, godKeys, selectedGodKey, selectedZoneKey, selectedZoneName } = getDebugCardSelection({
+    ...settings, selectedExpansionKey, selectedDeckExpansionKey,
+  });
+  const zone = zoneCards.find(card => card.key === selectedZoneKey && card.name === selectedZoneName);
+  const god = settings.debugForceCardType === 'god';
+  const values = {
+    debugExpansionKey: selectedExpansionKey,
+    debugRoleCompositionKey: getDebugRoleComposition(settings.debugRoleCompositionKey).key,
+    debugTutorialPromptMode: ['show', 'hide'].includes(settings.debugTutorialPromptMode) ? settings.debugTutorialPromptMode : 'default',
+    debugForceCard: settings.debugForceCard ? '1' : null,
+    debugForceCardTarget: /^ai[1-4]$/.test(settings.debugForceCardTarget) ? settings.debugForceCardTarget : 'player',
+    debugForceCardKeep: ['keep', 'discard'].includes(settings.debugForceCardKeep) ? settings.debugForceCardKeep : 'auto',
+    debugForceCardType: god ? 'god' : 'zone',
+    debugForceZoneCardKey: selectedZoneKey, debugForceZoneCardName: selectedZoneName, debugForceGodCardKey: selectedGodKey,
+  };
+  return { values, expansionOptions, zoneCards, godKeys, zone, canChoose: !god && !zone?.forced };
+}
+
+export function getGmSetup(settings) {
+  if (!settings.localDebugMode) return null;
+  const { values, canChoose } = resolveGmSettings(settings);
+  return {
+    expansionKey: values.debugExpansionKey,
+    roleCounts: getDebugRoleComposition(values.debugRoleCompositionKey).counts,
+    guideMode: values.debugTutorialPromptMode,
+    debugDraw: values.debugForceCard ? {
+      target: values.debugForceCardTarget, keep: canChoose ? values.debugForceCardKeep : 'auto',
+      type: values.debugForceCardType, zoneKey: values.debugForceZoneCardKey,
+      zoneName: values.debugForceZoneCardName, godKey: values.debugForceGodCardKey,
+    } : undefined,
+  };
+}

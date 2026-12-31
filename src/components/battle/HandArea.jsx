@@ -3,10 +3,26 @@ import { GOD_DEFS } from '../../constants/card';
 import { isBlackGoatYoung, isTsathogguaSlime } from '../../game';
 import { getRestActionBlockReason } from '../../game/interactionAvailability';
 import { TUTORIAL_FLOW } from '../../game/tutorialScenario';
-import { DDCard, GodTooltip } from '../cards';
+import { DDCard, DDCardBack, GodTooltip } from '../cards';
 import { buildPublicUrl } from '../../utils/url';
 import { ActionIcon } from './ActionIcon';
 import './coastal-hand.css';
+
+const SWAP_REST_HINT = '掉包与休息每回合只能选择一项';
+
+function renderActionHint(button, reason, label, scaleRatio) {
+  if (!reason) return button;
+  return (
+    <span className="toe-action-reason" role="group" tabIndex={0}
+      aria-label={`${label}：本回合不可用。${reason}`}>
+      {button}
+      <span className="toe-action-reason-tooltip" role="tooltip"
+        style={{ fontSize: `calc(${Math.max(12, 12 / scaleRatio)}px / var(--toe-mobile-screen-scale, 1))` }}>
+        {reason}
+      </span>
+    </span>
+  );
+}
 
 export function HandArea({
   handAreaRef,
@@ -62,6 +78,7 @@ export function HandArea({
   confirmBuryAliveSelection,
   confirmIgniteTorchDiscard,
   setGs,
+  authorityControls,
   anim,
 }) {
   const skillIcon = skillRi?.icon || ri?.icon;
@@ -136,7 +153,6 @@ export function HandArea({
       data-hand-composition="coastal"
       style={{
         '--toe-action-scale': desktopHand ? 1 : 1 / scaleRatio,
-        '--toe-coastal-prompt-image': `url('${buildPublicUrl('/img/ui/coastal/prompt.webp')}')`,
         '--toe-coastal-count-image': `url('${buildPublicUrl('/img/ui/coastal/hand-count.webp')}')`,
         padding: isMobile
           ? `${mobileCssPx(10)}px ${mobileCssPx(10)}px`
@@ -167,19 +183,23 @@ export function HandArea({
                 const skillRole = gs.globalOnlySwapOwner != null ? '寻宝者' : me.role;
                 const isHunter = skillRole === '追猎者';
                 const skillDisabled = !!me.disableSkill;
-                const restBlockReason = getRestActionBlockReason({ phase, isBlocked, gs, player: me });
+                const restBlockReason = authorityControls ? (authorityControls.rest ? null : 'unavailable') : getRestActionBlockReason({ phase, isBlocked, gs, player: me });
                 const restLimited = !!restBlockReason;
-                const skillRestLimited =
+                const skillRestLimited = authorityControls ? !authorityControls.skill :
                   skillDisabled || (isHunter ? gs.restUsed || gs.multiplyUsed : skillLimited || gs.restUsed || gs.skillUsed || gs.multiplyUsed);
+                const isSwapSkill = effectiveSkillName === '掉包';
+                // Rest consumes both flags; restUsed identifies the action that actually ran.
+                const swapUnavailableByRest = isSwapSkill && gs.restUsed && !skillDisabled && !isBlocked && myTurn && !gs.multiplyUsed;
+                const restUnavailableBySwap = isSwapSkill && restBlockReason === 'skillUsed' && !me.disableRest && myTurn && !gs.multiplyUsed;
                 const hasBgy = me.hand.some(isBlackGoatYoung);
-                const multiplyLimited = gs.skillUsed || gs.restUsed || gs.multiplyUsed;
+                const multiplyLimited = authorityControls ? !authorityControls.multiply : gs.skillUsed || gs.restUsed || gs.multiplyUsed;
                 const showTutorialSkillButton = !isScriptedTutorial || isTutorialActionAllowed({ type: 'useSkill' });
                 const showTutorialRestButton = !isScriptedTutorial;
                 const showTutorialMultiplyButton = !isScriptedTutorial;
                 return (
                   <>
                     <div className="toe-main-actions" role="group" aria-label="回合行动">
-                      {showTutorialSkillButton && (
+                      {showTutorialSkillButton && renderActionHint(
                         <button className="toe-button toe-turn-plaque toe-turn-skill"
                           ref={skillButtonRef}
                           onClick={useAbility}
@@ -188,12 +208,13 @@ export function HandArea({
                           <ActionIcon kind={skillIcon === '☩' ? 'hunt' : skillIcon === '☽' ? 'cult' : 'treasure'} />
                           <span className="toe-turn-label">{effectiveSkillName}
                             {skillRestLimited && (
-                              <small>{skillDisabled ? '技能受限' : gs.restUsed ? '已休息' : '已用'}</small>
+                              <small>{swapUnavailableByRest ? '本回合不可用' : skillDisabled ? '技能受限' : gs.restUsed ? '已休息' : '已用'}</small>
                             )}
                           </span>
-                        </button>
+                        </button>,
+                        swapUnavailableByRest ? SWAP_REST_HINT : null, effectiveSkillName, scaleRatio
                       )}
-                      {showTutorialRestButton && (
+                      {showTutorialRestButton && renderActionHint(
                         <button className="toe-button toe-turn-plaque toe-turn-rest"
                           ref={restButtonRef}
                           onClick={doRest}
@@ -202,14 +223,15 @@ export function HandArea({
                           <ActionIcon kind="rest" />
                           <span className="toe-turn-label">休息
                             {restLimited && (
-                              <small>{restBlockReason === 'disableRest' ? '失眠' : '已用'}</small>
+                              <small>{restUnavailableBySwap ? '本回合不可用' : restBlockReason === 'disableRest' ? '失眠' : '已用'}</small>
                             )}
                           </span>
-                        </button>
+                        </button>,
+                        restUnavailableBySwap ? SWAP_REST_HINT : null, '休息', scaleRatio
                       )}
                       {hasBgy && showTutorialMultiplyButton && (
                         <button className="toe-button toe-turn-plaque toe-turn-multiply"
-                          onClick={() => setGs({ ...gs, phase: 'MULTIPLY_SELECT_TARGET', abilityData: { ...gs.abilityData } })}
+                          onClick={authorityControls ? authorityControls.onMultiply : () => setGs({ ...gs, phase: 'MULTIPLY_SELECT_TARGET', abilityData: { ...gs.abilityData } })}
                           disabled={multiplyLimited}
                         >
                           <ActionIcon kind="multiply" />
@@ -243,10 +265,15 @@ export function HandArea({
           </div>
         )}
         <div className="toe-turn-actions toe-phase-actions" role="group" aria-label="阶段确认">
+        {authorityControls?.publicConfirm && <button className="toe-button toe-turn-plaque toe-turn-end toe-phase-plaque"
+          disabled={authorityControls.publicConfirm.selected !== authorityControls.publicConfirm.count}
+          onClick={authorityControls.publicConfirm.onConfirm}>
+          <ActionIcon kind="confirm" /><span className="toe-turn-label">确认战利品 ({authorityControls.publicConfirm.selected}/{authorityControls.publicConfirm.count})</span>
+        </button>}
         {phase === 'DISCARD_PHASE' && !isDiscardPhaseResolving && isLocalCurrentTurn(gs) && !isBlocked && (
           <button className="toe-button toe-turn-plaque toe-turn-end toe-phase-plaque"
             onClick={confirmDiscard}
-            disabled={!(gs.abilityData.discardSelected || []).length}
+            disabled={authorityControls ? !authorityControls.canConfirmDiscard : !(gs.abilityData.discardSelected || []).length}
           >
             <ActionIcon kind="confirm" /><span className="toe-turn-label">确认弃牌{(gs.abilityData.discardSelected || []).length > 0 ? ` (${(gs.abilityData.discardSelected || []).length})` : ''}</span>
           </button>
@@ -313,6 +340,8 @@ export function HandArea({
             <div
               key={c.id}
               data-self-hand-card
+              data-playable={clickable}
+              data-worship={(canWorshipNow && clickable) || undefined}
               data-self-hand-card-id={c.id}
               data-hand-fan-card={desktopHand ? '' : undefined}
               ref={el => {
@@ -332,12 +361,12 @@ export function HandArea({
                 zIndex: isSel ? 30 : undefined,
               }}
             >
-              <DDCard
+              {c._back ? <DDCardBack expansionKey={gs.expansionKey} frameStyle={{ width: cardWidth }} /> : <DDCard
                 card={c}
                 onClick={clickable ? () => handleMyCardClick(i) : undefined}
                 disabled={visuallyDisabled}
                 selected={isSel}
-                highlight={isMatch || canWorshipNow || canUpgradeNow || isAlbinoFireCard}
+                highlight={isMatch || canUpgradeNow || isAlbinoFireCard}
                 godLevel={visualMe.godName === c.godKey ? visualMe.godLevel : 0}
                 compact={mobileHandUsesCompact}
                 holderId={0}
@@ -345,7 +374,7 @@ export function HandArea({
                 hoverPreview={false}
                 hideCssFrame={isBlackGoatYoung(c) || isTsathogguaSlime(c)}
                 frameStyle={isMobile || isMobileLandscape ? { zoom: mobileCardScale } : { width: cardWidth }}
-              />
+              />}
               {canUpgradeNow && (
                 <div
                   data-hand-card-hint
@@ -364,9 +393,9 @@ export function HandArea({
                   data-hand-card-hint
                   style={{
                     ...handCardHintStyle,
-                    color: '#cdb0ea',
-                    background: '#0a0412',
-                    border: '1px solid #7040aa',
+                    color: '#dec693',
+                    background: '#101415',
+                    border: '1px solid #796346',
                   }}
                 >
                   ⛧ 点击信仰

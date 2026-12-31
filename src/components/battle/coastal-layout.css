@@ -36,7 +36,7 @@ body:has(.toe-coastal-matte) { min-width: 0; overflow: hidden; }
 .toe-coastal-drapery { position: absolute; inset: 0; z-index: -2; pointer-events: none; }
 .toe-coastal-drapery img { position: absolute; display: block; height: auto; }
 /* Extra action rows tuck the intact page behind the prompt rail, without stretching. */
-.toe-coastal-log-book { top: var(--toe-coastal-log-top, 92px); right: var(--toe-coastal-log-right, -12px); width: var(--toe-coastal-log-width, 224px); filter: brightness(.78) saturate(.7); clip-path: inset(0 0 max(0px, calc(100% - var(--toe-coastal-log-height, 323.25px) - 18px)) 0); }
+.toe-coastal-log-book { top: var(--toe-coastal-log-top, 92px); right: var(--toe-coastal-log-right, -12px); width: var(--toe-coastal-log-width, 224px); filter: brightness(.78) saturate(.64) contrast(.86); clip-path: inset(0 0 max(0px, calc(100% - var(--toe-coastal-log-height, 323.25px) - 18px)) 0); }
 .toe-coastal-foreground { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; object-fit: fill; z-index: -1; }
 .toe-coastal-torch { position: absolute; left: -14px; bottom: -56px; width: 330px; aspect-ratio: 2 / 3; z-index: -1; pointer-events: none; }
 .toe-coastal-torch > img { display: block; width: 100%; height: auto; }
@@ -55,10 +55,10 @@ body:has(.toe-coastal-matte) { min-width: 0; overflow: hidden; }
 .toe-coastal-opponent-seat[data-current-turn='true'] { z-index: 300 !important; }
 /* Keep the native header ratio; the viewport trims only its outer ornaments. */
 .toe-coastal-turn { position: absolute; right: var(--toe-coastal-corner-right, -22px); top: var(--toe-coastal-corner-top, -3px); width: var(--toe-coastal-corner-width, 292px); pointer-events: none; z-index: 26; }
-.toe-coastal-turn > img { display: block; width: 100%; height: auto; filter: brightness(.7) saturate(.65); }
+.toe-coastal-turn > img { display: block; width: 100%; height: auto; filter: brightness(.51) saturate(.6); }
 .toe-coastal-turn-copy { position: absolute; top: 17px; left: 46px; width: 96px; height: 38px; text-align: center; display: flex; flex-direction: column; justify-content: center; gap: 1px; }
-.toe-coastal-turn strong { font-size: 22px; white-space: nowrap; }
-.toe-coastal-turn span { font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toe-coastal-turn strong { font-size: 17px; white-space: nowrap; }
+.toe-coastal-turn span { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toe-coastal-log { position: absolute; top: var(--toe-coastal-log-top, 92px); right: var(--toe-coastal-log-right, -12px); width: var(--toe-coastal-log-width, 224px); height: var(--toe-coastal-log-height, 323.25px); z-index: 10; }
 .toe-coastal-piles { position: absolute; left: var(--toe-coastal-piles-left, 29%); top: var(--toe-coastal-piles-top, 29%); width: var(--toe-coastal-piles-width, 43%); height: var(--toe-coastal-piles-height, 27%); z-index: 5; }
 .toe-coastal-effects { position: absolute; left: var(--toe-coastal-piles-left, 29%); top: var(--toe-coastal-effects-top, 156px); width: var(--toe-coastal-piles-width, 43%); z-index: 6; }
@@ -78,7 +78,7 @@ body:has(.toe-coastal-matte) { min-width: 0; overflow: hidden; }
 .toe-coastal-counts > div { display: grid; grid-template-columns: 18px 1fr auto; gap: 5px; padding: 5px 0; font-size: 15px; }
 .toe-coastal-counts > div + div { border-top: 1px solid #8c775330; }
 .toe-coastal-counts strong { font-weight: 500; font-variant-numeric: tabular-nums; }
-.toe-coastal-counts { border-image: var(--toe-coastal-counter-image) 26 fill / 9px stretch; }
+.toe-coastal-counts { background: linear-gradient(100deg, #080a09ed, #070907cd 70%, transparent); }
 .toe-board-composition-coastal:not([data-compact='true']) .toe-coastal-counts { transform: scale(.8); transform-origin: bottom left; }
 .toe-coastal-hand { position: absolute; bottom: var(--toe-coastal-hand-bottom, 18px); left: 0; width: 100%; z-index: 15; }
 .toe-board-composition-coastal .toe-coastal-piles .toe-pile-display { min-height: 0 !important; height: 100%; }
@@ -127,7 +127,7 @@ body:has(.toe-coastal-matte) { min-width: 0; overflow: hidden; }
 .toe-settings-coastal .toe-settings-triggers { display: flex; align-items: center; justify-content: flex-end; gap: 8px; zoom: var(--toe-coastal-system-scale, 1); }
 .toe-settings-coastal .toe-coastal-system-button { position: relative; flex: 0 0 54px; display: grid; place-items: center; box-sizing: border-box; width: 54px; height: 54px; min-width: 54px; min-height: 54px; padding: 0; border: 0; border-radius: 50%; background: transparent; box-shadow: none; }
 .toe-settings-coastal .toe-coastal-system-button img { display: block; position: absolute; object-fit: contain; pointer-events: none; transition: filter .15s ease; }
-.toe-settings-coastal .toe-coastal-system-disc { inset: 0; width: 100%; height: 100%; filter: brightness(.66) saturate(.7) drop-shadow(0 1px 2px #000); }
+.toe-settings-coastal .toe-coastal-system-disc { inset: 0; width: 100%; height: 100%; filter: brightness(.48) saturate(.55) drop-shadow(0 1px 2px #000); }
 .toe-settings-coastal .toe-coastal-system-glyph { width: 30px; height: 30px; filter: brightness(.88) drop-shadow(0 1px 1px #000); }
 .toe-settings-coastal .toe-coastal-system-button:hover { background: transparent; border: 0; box-shadow: none; }
 .toe-settings-coastal .toe-coastal-system-button:is(:hover, :focus-visible) .toe-coastal-system-disc { filter: brightness(.85) saturate(.8) drop-shadow(0 1px 2px #000); }

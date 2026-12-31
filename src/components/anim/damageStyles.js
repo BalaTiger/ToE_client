@@ -1,28 +1,22 @@
 export const DAMAGE_ANIMATION_STYLES = `
-  @keyframes sanMistMorph {
-    0%   {border-radius:58% 42% 65% 35% / 48% 55% 45% 52%}
-    18%  {border-radius:42% 58% 38% 62% / 62% 40% 60% 38%}
-    35%  {border-radius:70% 30% 52% 48% / 38% 64% 36% 62%}
-    52%  {border-radius:36% 64% 70% 30% / 55% 45% 58% 42%}
-    68%  {border-radius:55% 45% 40% 60% / 42% 60% 40% 58%}
-    85%  {border-radius:48% 52% 58% 42% / 65% 35% 62% 38%}
-    100% {border-radius:52% 48% 45% 55% / 50% 55% 45% 50%}
+  @keyframes sanMistGather {
+    from { opacity:0; transform:scale(1.68); }
+    67% { opacity:.46; transform:scale(1.12); }
+    to { opacity:1; transform:scale(.69); }
   }
-  @keyframes sanMistBolt {
-    0%   {transform:translate(0,0) scaleX(1.0);                opacity:1}
-    78%  {transform:translate(var(--tx),var(--ty)) scaleX(2.2);opacity:1}
-    100% {transform:translate(var(--tx),var(--ty)) scaleX(0.3);opacity:0}
+  @keyframes sanMistRelease {
+    from { opacity:1; transform:scale(.69); }
+    24% { opacity:.7; transform:scale(.98); }
+    to { opacity:0; transform:scale(1.21); }
   }
-  @keyframes sanMistImpact {
-    0%   {opacity:0;   transform:scale(0.06)}
-    32%  {opacity:1;   transform:scale(1.28)}
-    65%  {opacity:0.85;transform:scale(1.00)}
-    100% {opacity:0;   transform:scale(1.65)}
+  @keyframes sanEcho {
+    0% { opacity:0; transform:scale(.62) rotate(0deg); }
+    8% { opacity:1; }
+    38% { opacity:.56; }
+    100% { opacity:0; transform:scale(1.65) rotate(-42deg); }
   }
-  @keyframes sanMistShockwave {
-    0%   {opacity:0.95; transform:scale(1)}
-    55%  {opacity:0.60; transform:scale(6)}
-    100% {opacity:0;    transform:scale(12)}
+  @media (prefers-reduced-motion: reduce) {
+    [data-stat-effect] { display:none; }
   }
   @keyframes healCross {
     0%   {opacity:0;   transform:translateY(0)   scale(0.4)}
@@ -37,18 +31,28 @@ export const DAMAGE_ANIMATION_STYLES = `
     100% {transform:translate(-64px,64px) rotate(-45deg) scale(0.9); opacity:0;}
   }
   @keyframes knifeStrikeGlobal {
-    0%   {transform:translate(0,0) rotate(var(--angle)); opacity:1;}
-    70%  {transform:translate(var(--tx),var(--ty)) rotate(var(--angle)) scale(1.15); opacity:1;}
-    80%  {transform:translate(var(--tx),var(--ty)) rotate(var(--angle)) scale(1.1); opacity:1;}
-    100% {transform:translate(var(--tx),var(--ty)) rotate(var(--angle)) scale(0.9); opacity:0;}
+    0%   {transform:translate(0,0) rotate(var(--angle)) scale(.8);opacity:0}
+    30%  {opacity:1}
+    96%  {opacity:1}
+    100% {transform:translate(var(--tx),var(--ty)) rotate(var(--angle)) translateX(-14px);opacity:0}
   }
   @keyframes hitFlash { 0%{opacity:0} 20%{opacity:1} 100%{opacity:0} }
-  @keyframes hitFlashGlobal { 0%{opacity:0} 20%{opacity:1} 100%{opacity:0} }
-  @keyframes bloodDrop {
-    0%   {opacity:0; transform:translateY(-12px) scale(0);}
-    25%  {opacity:1; transform:translateY(0) scale(1);}
-    70%  {opacity:0.8;}
-    100% {opacity:0; transform:translateY(16px) scale(0.6);}
+  @keyframes hitFlashGlobal {
+    0% {opacity:0;transform:scale(.62)}
+    7% {opacity:1;transform:scale(1)}
+    35% {opacity:.55;transform:scale(1.07)}
+    100% {opacity:0;transform:scale(1.15)}
+  }
+  @keyframes impactCut {
+    0% {opacity:0;transform:translate(-50%,-50%) rotate(-38deg) scaleX(.2)}
+    12% {opacity:1;transform:translate(-50%,-50%) rotate(-38deg) scaleX(.95)}
+    100% {opacity:0;transform:translate(-50%,-50%) rotate(-38deg) scale(1.25,.2)}
+  }
+  @keyframes impactSpatter {
+    0% {opacity:0;transform:translate(0,0) scale(.4)}
+    10% {opacity:1}
+    40% {opacity:.9;transform:translate(var(--dx),var(--dy)) scale(1)}
+    100% {opacity:0;transform:translate(calc(var(--dx)*1.3),calc(var(--dy) + 19px)) scale(.55)}
   }
   @keyframes guillotineFall {
     0%   {transform:translateY(0)}

@@ -1,3 +1,4 @@
+import { claimReadyCaveDuel } from './multiplayer/multiplayerCaveDuel';
 import React, { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "react";
 import { NyaBorrowModal, TreasureDodgeModal, PeekHandModal, TortoiseOracleModal, FullLogModal } from './components/modals';
 import { DecipherStoneCarvingOverlay } from './components/modals/DecipherStoneCarvingOverlay';
@@ -49,10 +50,12 @@ import {
 } from "./constants/card";
 import { getBattleBackgroundImage, getBattlePredecodeImages, getBattleTheme } from './constants/theme';
 import { buildPhaseUiState, getHuntRevealPromptId } from './game/phaseUi';
+import { claimMpHuntRevealConfirmation, isResolvedMpHuntWaitState } from './multiplayer/multiplayerHuntReplayGuard';
 import {
   appendHuntStageEvents,
   buildBewitchGiftVisualTransaction,
   buildHuntStageVisualTransaction,
+  buildMpHuntRevealVisualTransaction,
   buildSwapCardsVisualTransaction,
   getHuntAttemptId,
 } from './game/identitySkillVisualTransaction';
@@ -108,6 +111,7 @@ import {
   ROLE_HUNTER,
   ROLE_CULTIST,
   compileFreshVisualEventQueue,
+  compileVisualEventToAnimSteps,
   buildFullHandSwapTransferQueueFromLogs,
   withClearedTurnAnimFields,
   withClearedReplayAnimFields,
@@ -127,7 +131,6 @@ import {
   isBlackGoatYoung,
   isTsathogguaSlime,
   isRevealedCultist,
-  canRevealForHunt,
   hasHuntRevealableCard,
   buildTsathogguaSlimeBalanceDecision,
   aiStep,
@@ -161,6 +164,7 @@ import {
   requestZhuReveal,
   resolveMpTimeoutToAction,
   resolveMpAiTakeoverState,
+  getMpAiProgressCandidate,
   buildStatEvents,
   createPlayerDefeatedStatEvent,
   statEventsToAnimQueue,
@@ -170,6 +174,7 @@ import {
   resolveEndTurn,
   END_TURN_DECISION,
   resolvePostDiscardEndTurn,
+  canResumePostDiscardEndTurn,
   discardCardsFromHand,
   discardCardsFromHandFromRight,
   splitKeptDestroyedDiscarded,
@@ -254,7 +259,6 @@ import {
   TARGET_CONTINUATION_ROUTE,
   VISUAL_EVENT,
   ANIMATION_QUEUE_AUTHORITY,
-  getAnimationQueueVisualEventIds,
   getVisualEventIdsCoveredByAnimationQueue,
   compileRuleVisualEventsToAnimTransaction,
   compileFreshVisualEventReplay,
@@ -366,6 +370,7 @@ import {
   FIRST_BATTLE_DONE_KEY,
   getRuntimeServerUrl,
   getRuntimeSocketPath,
+  isArtifactRuntime,
   isH5PackagedRuntime,
   isLocalDebugEnabled,
   isLocalTestHost,
@@ -550,17 +555,7 @@ export default function Game(){
   
   // ── Tutorial ──────────────────────────────────────────────────
   const isH5Package=isH5PackagedRuntime();
-  // Detect non-production environments (Claude Artifacts iframe, local dev, etc.)
-  // Use multiple signals: iframe check + origin check + localhost
-  const isArtifact = (()=>{
-    try{
-      if(window.self!==window.top)return true;          // inside any iframe (Artifacts)
-      if(isH5Package)return false;                      // packaged H5 / file runtime: allow persistence and multiplayer
-      if(window.location.origin==='null')return true;   // sandboxed origin
-      if(/localhost|127\.0\.1/.test(window.location.hostname))return false; // local dev: use real localStorage
-      return false;                                      // deployed website: use real localStorage
-    }catch{return true;}                              // cross-origin frame access blocked → treat as Artifact
-  })();
+  const isArtifact=isArtifactRuntime(isH5Package);
   const TUTORIAL_KEY='cthulhu_tutorial_v2_done'; // v2: bump version to reset all prior cached state
   const isLocalTestMode=isLocalTestHost();
   const canPersistTutorial=!isArtifact||isH5Package;
@@ -722,12 +717,13 @@ export default function Game(){
   const socketRef=useRef(null);
   const mpAiTakeoverSeqRef=useRef(0);
   const pendingMpAiTakeoverRef=useRef(null);
+  const completedMpHuntRevealPromptIdsRef=useRef(new Set());
   const {
     playerUUID, setPlayerUUID, playerUUIDRef,
     identityToken, setIdentityToken, identityTokenRef,
     multiLoading, setMultiLoading,
     toasts, addToast,
-    roomModal, setRoomModal, roomModalRef, leavingRoomRef,
+    roomModal, setRoomModal, roomModalRef, leavingRoomRef, pendingRoomExitRef, pendingRoomRequestRef,
     connErrModal, setConnErrModal,
     onlineOptionsModal, setOnlineOptionsModal,
     playerUsername, setPlayerUsername,
@@ -755,7 +751,15 @@ export default function Game(){
     handleRename,
     handleRandomUsername,
     closeRoomModal,
-  } = useMultiplayerLobby({ socketRef });
+  } = useMultiplayerLobby({ socketRef, cancelConnection:()=>cancelConnection() });
+  const roomExitSoloStartBlockedUntilRef=useRef(0);
+  function closeRoomModalWithInputGuard(){
+    // The second tap of a room-exit double click can land on the solo
+    // button revealed underneath. Keep the exit immediate, but consume
+    // that follow-up input before it can start a different game.
+    roomExitSoloStartBlockedUntilRef.current=performance.now()+600;
+    closeRoomModal({retainExitIntent:true});
+  }
   // 联机多人游戏状态
   const [isMultiplayer,setIsMultiplayer]=useState(false);
   const isMultiplayerRef=useRef(false);  // 供 socket 闭包读取最新值
@@ -766,9 +770,11 @@ export default function Game(){
   const mpOpeningRoleRevealPendingRef=useRef(false); // 开局角色揭示期间忽略重复首帧同步，避免抢跑首回合动画
   const pendingMpRawQueueRef=useRef([]); // 动画播放中收到的公共动画同步包，按顺序落地
   const pendingMpLatestStateRawRef=useRef(null); // 动画播放中收到的普通状态同步包，只保留最新
+  const recentMpAnimatedRawSignaturesRef=useRef([]); // 同一局最近已接收的完整动画包，覆盖排队、播放和消费后的重复入站
   const mpTurnExpiredRef=useRef(false); // 回合倒计时归零后保持到自动结束真正执行，避免动作动画期间丢失
   const consumedVisualEventIdsRef=useRef(new Set()); // 联机视觉事件去重，避免重复同步包重播旧动画
   const endTurnSeqRef=useRef(null); // Phase C：当前回合结束事件序列 {events,cursor}。回合结束严格串行，故全局唯一；存于 ref 而非 state，跨决策重建不丢、不入联机广播。
+  const claimedCaveDuelsRef=useRef(new Set());
   const gameEndSentRef=useRef(false);      // 防止 gameEnd 重复发送
   const gameOverPresentationFrozenRef=useRef(false); // 终局展示完成后拒绝旧对局同步包回灌
   const latestGsRef=useRef(null); // always mirrors latest committed gs for callbacks reading stale closures
@@ -811,6 +817,7 @@ export default function Game(){
     consumedVisualEventIdsRef.current=new Set();
     pendingMpRawQueueRef.current=[];
     pendingMpLatestStateRawRef.current=null;
+    recentMpAnimatedRawSignaturesRef.current=[];
     setGs(null);
   }
   function leaveMultiplayerMatchToStart(){
@@ -829,6 +836,7 @@ export default function Game(){
     consumedVisualEventIdsRef.current=new Set();
     pendingMpRawQueueRef.current=[];
     pendingMpLatestStateRawRef.current=null;
+    recentMpAnimatedRawSignaturesRef.current=[];
     gameEndSentRef.current=false;
     closeRoomModal();
     setGs(null);
@@ -867,11 +875,12 @@ export default function Game(){
     });
   }
 
-  function processIncomingMpStateSync(rawGs,{allowBuffer=true}={}){
+  function processIncomingMpStateSync(rawGs,{allowBuffer=true,replayingQueuedAnimation=false}={}){
     if(gameOverPresentationFrozenRef.current||!isMultiplayerRef.current)return 'ignored';
     return processIncomingMultiplayerStateSync({
       rawState:rawGs,
       allowBuffer,
+      replayingQueuedAnimation,
       currentState:gs,
       roleRevealAnim,
       anim,
@@ -882,8 +891,10 @@ export default function Game(){
         mpOpeningRoleRevealPendingRef,
         mpRoleRevealedRef,
         consumedVisualEventIdsRef,
+        completedMpHuntRevealPromptIdsRef,
         pendingMpRawQueueRef,
         pendingMpLatestStateRawRef,
+        recentMpAnimatedRawSignaturesRef,
         receivedGsRef,
         animQueueRef,
         pendingGsRef,
@@ -910,24 +921,36 @@ export default function Game(){
 
   function handleMpAiTakeover(payload){
     if(!payload||payload.authorityUuid!==playerUUIDRef.current)return;
+    if(roomModalRef.current?.aiAuthorityUuid!==playerUUIDRef.current)return;
     if(!isMultiplayerRef.current)return;
     const latest=latestGsRef.current;
     if(latest?.gameOver||latest?.phase==='GOD_RESURRECTION')return;
-    if(isMpReplayBusy()){
+    if(isMpReplayBusy()||pendingMpRawQueueRef.current.length>0||pendingMpLatestStateRawRef.current){
       pendingMpAiTakeoverRef.current=payload;
       return;
     }
-    const sourceGs=payload.gs?rotateGsForViewer(payload.gs,myPlayerIndexRef.current):latestGsRef.current;
+    const waitingPrivateSwap=latest?._mpPrivateSwapWaiting
+      &&['SWAP_STEAL_CARD','SWAP_GIVE_CARD'].includes(latest.phase);
+    const restoredSwap=waitingPrivateSwap&&payload.gs
+      ?rotateGsForViewer(payload.gs,myPlayerIndexRef.current):null;
+    const resumesPrivateSwap=restoredSwap&&!restoredSwap._mpPrivateSwapWaiting
+      &&restoredSwap._mpMatchId===latest._mpMatchId&&restoredSwap._turnKey===latest._turnKey
+      &&restoredSwap.currentTurn===latest.currentTurn
+      &&['SWAP_STEAL_CARD','SWAP_GIVE_CARD'].includes(restoredSwap.phase);
+    if(waitingPrivateSwap&&!resumesPrivateSwap)return;
+    const sourceGs=resumesPrivateSwap?restoredSwap:(latest||(payload.gs?rotateGsForViewer(payload.gs,myPlayerIndexRef.current):null));
+    if(isResolvedMpHuntWaitState(sourceGs,completedMpHuntRevealPromptIdsRef.current))return;
     const takeoverIdx=rotateRawSeatIndex(payload.playerIndex,sourceGs);
     const nextGs=resolveMpAiTakeoverState(sourceGs,takeoverIdx,{
       getHandLimitForPlayer,
       resolveCaveDuelState,
     });
-    if(!nextGs)return;
+    if(!nextGs||nextGs===sourceGs)return;
+    if(!claimMpHuntRevealConfirmation(nextGs,completedMpHuntRevealPromptIdsRef.current))return;
     const roomId=payload.roomId||roomModalRef.current?.roomId;
     const rawNextGs=derotateGs(nextGs,myPlayerIndexRef.current);
     if(socketRef.current?.connected&&roomId){
-      socketRef.current.emit('mpStateSync',{roomId,gs:rawNextGs});
+      socketRef.current.emit('mpStateSync',{roomId,matchId:rawNextGs._mpMatchId,gs:rawNextGs});
     }
     processIncomingMpStateSync(rawNextGs,{allowBuffer:false});
   }
@@ -1411,25 +1434,49 @@ export default function Game(){
     if(gameOverPresentationFrozenRef.current||!isMultiplayerRef.current){
       pendingMpRawQueueRef.current=[];
       pendingMpLatestStateRawRef.current=null;
+      recentMpAnimatedRawSignaturesRef.current=[];
       return;
     }
     if(roleRevealAnim||anim||animExiting||animQueueRef.current.length>0||pendingGsRef.current)return;
-    const pendingRaw=pendingMpRawQueueRef.current.shift()||pendingMpLatestStateRawRef.current;
+    const queuedAnimationRaw=pendingMpRawQueueRef.current.shift();
+    const pendingRaw=queuedAnimationRaw||pendingMpLatestStateRawRef.current;
     if(!pendingRaw)return;
     if(pendingRaw===pendingMpLatestStateRawRef.current)pendingMpLatestStateRawRef.current=null;
-    processIncomingMpStateSync(pendingRaw,{allowBuffer:false});
+    processIncomingMpStateSync(pendingRaw,{allowBuffer:false,replayingQueuedAnimation:!!queuedAnimationRaw});
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[roleRevealAnim,anim,animExiting,gs?.phase,gs?._turnKey,gs?.log?.length]);
 
   useEffect(()=>{
     if(roleRevealAnim||anim||animExiting||animQueueRef.current.length>0||pendingGsRef.current)return;
     const pendingTakeover=pendingMpAiTakeoverRef.current;
-    if(!pendingTakeover)return;
-    pendingMpAiTakeoverRef.current=null;
-    handleMpAiTakeover(pendingTakeover);
+    if(pendingTakeover){
+      pendingMpAiTakeoverRef.current=null;
+      handleMpAiTakeover(pendingTakeover);
+      return;
+    }
+    const takeoverIdx=getMpAiProgressCandidate({
+      gs,room:roomModal,playerUUID,myPlayerIndex:myPlayerIndexRef.current,
+      blocked:gameOverPresentationFrozenRef.current||!isMultiplayerRef.current
+        ||pendingMpRawQueueRef.current.length>0||!!pendingMpLatestStateRawRef.current,
+    });
+    if(takeoverIdx==null)return;
+    const N=gs.players.length;
+    handleMpAiTakeover({
+      roomId:roomModal.roomId,authorityUuid:playerUUID,
+      playerIndex:(takeoverIdx+myPlayerIndexRef.current)%N,
+    });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[roleRevealAnim,anim,animExiting,gs?.phase,gs?._turnKey,gs?.log?.length]);
+  },[roleRevealAnim,anim,animExiting,gs,roomModal,playerUUID]);
 
+  useEffect(()=>{
+    if(anim||animExiting||roleRevealAnim||animQueueRef.current.length||pendingGsRef.current
+      ||pendingMpRawQueueRef.current.length||pendingMpLatestStateRawRef.current)return;
+    if(!claimReadyCaveDuel(gs,playerUUID,claimedCaveDuelsRef.current,socketRef.current?.connected))return;
+    const ad=gs.abilityData;
+    executeCaveDuel(copyPlayers(gs.players),ad.caveDuelSource,ad.caveDuelTarget,
+      ad.sourceCardIndex,ad.targetCardIndex,ad.sourceCard,ad.targetCard,gs);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[gs,playerUUID,anim,animExiting,roleRevealAnim]);
   const latestHoundsInspectionSeq=useMemo(()=>{
     const events=(gs?._visualEvents||[]).filter(event=>event?.type===VISUAL_EVENT.INSPECTION);
     return events
@@ -1491,7 +1538,7 @@ export default function Game(){
     clearDamageAnimations,
   } = useDamageAnimationEffects({ anim, paused:isSoloPaused, onGuillotineReady:markGuillotineReady, playHpDamageSound, playSanDamageSound, playHpRecoverSound, playSanRecoverSound, playGuillotineDeathSound, playPetrifyDeathSound });
   const guillotinedPids=useMemo(()=>new Set((guillotineTargets||[]).map(t=>t?.pi).filter(v=>v!=null)),[guillotineTargets]);
-  const { connectSocket } = useMultiplayerConnection({
+  const { connectSocket, cancelConnection } = useMultiplayerConnection({
     isArtifact,
     multiLoading,
     socketRef,
@@ -1511,6 +1558,8 @@ export default function Game(){
       setOnlineOptionsModal,
       setRoomModal,
       leavingRoomRef,
+      pendingRoomExitRef,
+      pendingRoomRequestRef,
       setLobbyLoading,
       setLobbyRooms,
       copyRoomIdToClipboard,
@@ -1519,16 +1568,26 @@ export default function Game(){
       myPlayerIndexRef,
       setIsMultiplayer,
       isMultiplayerRef,
+      latestGsRef,
       setIsDisconnected,
       mpRoleRevealedRef,
       mpOpeningRoleRevealPendingRef,
       consumedVisualEventIdsRef,
+      completedMpHuntRevealPromptIdsRef,
+      setDismissedHuntRevealPromptId,
       mpAiTakeoverSeqRef,
       pendingMpAiTakeoverRef,
       gameEndSentRef,
       gameOverPresentationFrozenRef,
       animQueueRef,
       pendingGsRef,
+      pendingMpRawQueueRef,
+      pendingMpLatestStateRawRef,
+      recentMpAnimatedRawSignaturesRef,
+      resetReplayPlayback:()=>{
+        clearMultiplayerReplayState();
+        endTurnSeqRef.current=null;
+      },
       setAnimExiting,
       clearDamageAnimations,
       setAnim,
@@ -1548,8 +1607,13 @@ export default function Game(){
   // 点击"联机对战"→ 连接后端，打开联机选项界面
   function handleMultiplayer(){
     connectSocket(socket=>{
-      socket.emit('openOnlineOptions',{uuid:playerUUID,identityToken});
-      setOnlineOptionsModal(true);
+      const pendingExit=pendingRoomExitRef.current;
+      if(pendingExit)pendingExit.socket=socket;
+      socket.emit('openOnlineOptions',{uuid:playerUUID,identityToken,
+        ...(pendingExit?.requestId?{pendingWaitingRoomExitRequestId:pendingExit.requestId}
+          :pendingExit?{pendingWaitingRoomExitId:pendingExit.roomId}:{})});
+      // A lost explicit exit must settle before showing or restoring a room.
+      setOnlineOptionsModal(!pendingExit);
     });
   }
 
@@ -1579,7 +1643,9 @@ export default function Game(){
     clearBattleAnimationState();
     pendingMpRawQueueRef.current=[];
     pendingMpLatestStateRawRef.current=null;
+    recentMpAnimatedRawSignaturesRef.current=[];
     pendingMpAiTakeoverRef.current=null;
+    completedMpHuntRevealPromptIdsRef.current.clear();
     mpOpeningRoleRevealPendingRef.current=false;
     setRoleRevealAnim(null);
   },[clearBattleAnimationState]);
@@ -2699,7 +2765,7 @@ export default function Game(){
     onTimeout:handleAiTurnTimeout,
   });
 
-  useMultiplayerStateBroadcast({
+  const { requestReturnToRoom } = useMultiplayerStateBroadcast({
     gs,
     setGs,
     isMultiplayer,
@@ -2924,8 +2990,18 @@ export default function Game(){
 
   useEffect(()=>{
     if(!gs||gs.phase!=='BURY_ALIVE_SELECT'||!isMultiplayerGame(gs)||gs.gameOver||anim||animExiting||showTutorial||softGuidePauseActive)return;
+    if(animQueueRef.current.length||pendingGsRef.current)return;
     const ad=gs.abilityData||{};
-    if(!Array.isArray(ad.buryAliveChoices)||!isLocalSeatIndex(ad.source))return;
+    if(!Array.isArray(ad.buryAliveChoices))return;
+    if(!ad.buryAliveId)return;
+    const ownsWindow=ad.buryAliveResolverUuid===playerUUIDRef.current;
+    if(!ad.buryAliveReady&&(ownsWindow||(ad.targets||[]).some(isLocalSeatIndex))
+      &&!(ad.buryAliveOpenedUuids||[]).includes(playerUUIDRef.current)){
+      socketRef.current?.emit('mpStateSync',{roomId:roomModal?.roomId,matchId:gs._mpMatchId,gs:derotateGs(gs,myPlayerIndexRef.current),buryAliveOpen:true});
+      return;
+    }
+    if(!ownsWindow)return;
+    if(!ad.buryAliveReady&&ad.buryAliveDeadline!=null&&Date.now()>=ad.buryAliveDeadline){resolveSharedBuryAlive(gs,true);return;}
     const choices=[...ad.buryAliveChoices];
     let changed=false;
     (ad.targets||[]).forEach(targetIdx=>{
@@ -2939,6 +3015,7 @@ export default function Game(){
       setGs(nextGs);
       return;
     }
+    if(!ad.buryAliveReady&&ad.buryAliveDeadline==null)return;
     resolveSharedBuryAlive(gs,false);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[gs,anim,animExiting,showTutorial,softGuidePauseActive]);
@@ -3234,7 +3311,7 @@ export default function Game(){
   function performMpDecisionTimeout(){
     if(!gs||isBlocked)return;
     if(gs.phase==='BURY_ALIVE_SELECT'&&Array.isArray(gs.abilityData?.buryAliveChoices)){
-      if(isLocalSeatIndex(gs.abilityData?.source))resolveSharedBuryAlive(gs,true);
+      if(gs.abilityData?.buryAliveId?gs.abilityData.buryAliveResolverUuid===playerUUIDRef.current:isLocalSeatIndex(gs.abilityData?.source))return resolveSharedBuryAlive(gs,true);
       return;
     }
     if(!isLocalMpDecisionPhase(gs))return;
@@ -3312,7 +3389,8 @@ export default function Game(){
   const mpCthSec = useMpCthDecisionTimer({ isMpCthDecisionPhase, gs, playTickSound, setGs });
   const mpDiscardSec = useMpDiscardTimer({ isMultiplayer, gs, isLocalCurrentTurn, playTickSound, setGs });
   const timerMe = gs?.players?.[0] || null;
-  const timerIsHuntTarget = !!gs && isLocalHuntTargetSeat(gs);
+  const timerIsHuntTarget = !!gs && isLocalHuntTargetSeat(gs)
+    && getHuntRevealPromptId(gs)!==dismissedHuntRevealPromptId;
   const isLocalMpDecisionActive=!!gs
     &&!showTutorial
     &&!anim
@@ -3328,7 +3406,7 @@ export default function Game(){
     &&!animExiting
     &&animQueueRef.current.length===0
     &&!pendingGsRef.current
-    &&(isLocalSeatIndex(gs.abilityData.source)||(gs.abilityData.targets||[]).some(isLocalSeatIndex));
+    &&(gs.abilityData.buryAliveResolverUuid===playerUUIDRef.current||isLocalSeatIndex(gs.abilityData.source)||(gs.abilityData.targets||[]).some(isLocalSeatIndex));
   const isMpDecisionTimerActive=isLocalMpDecisionActive||isSharedBuryAliveDecisionActive;
   const pendingGsForTurnTimer=pendingGsRef.current;
   const isMpTurnTimerSuspended=!!(roleRevealAnim||anim||animExiting||animQueueRef.current.length>0||pendingGsForTurnTimer);
@@ -3350,7 +3428,7 @@ export default function Game(){
     playTickSound,
     setGs,
   });
-  const mpHuntSec = useMpHuntRevealTimer({ isMultiplayer, gs, isLocalHuntTarget: timerIsHuntTarget, me: timerMe, playTickSound, setGs });
+  const mpHuntSec = useMpHuntRevealTimer({ isMultiplayer, gs, isLocalHuntTarget: timerIsHuntTarget, me: timerMe, playTickSound, onReveal: revealForMPHunt });
   const mpDecisionSec=useMpDecisionTimer({
     isMultiplayer,
     gs,
@@ -3462,7 +3540,7 @@ export default function Game(){
       if(isMultiplayer&&socketRef.current&&roomModal?.roomId){
         suppressNextBroadcastRef.current=true;
         receivedGsRef.current=true;
-        socketRef.current.emit('mpStateSync',{roomId:roomModal.roomId,gs:derotateGs(nextGs,myPlayerIndexRef.current)});
+        socketRef.current.emit('mpStateSync',{roomId:roomModal.roomId,matchId:nextGs._mpMatchId,gs:derotateGs(nextGs,myPlayerIndexRef.current)});
       }
       const drawStatQ=bindAnimLogChunks(
         compileFreshVisualEventQueue({...gs,players:nextGs._playersBeforeThisDraw||gs.players},nextGs),
@@ -3494,11 +3572,19 @@ export default function Game(){
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[gs?._mpEndTurn,isBlocked]);
 
+  // 重连后续跑已完成弃牌的简单回合结束路径。
+  useEffect(()=>{
+    if(!gs?._mpResumePostDiscardEndTurn||!isMultiplayer||isBlocked)return;
+    if(!canResumePostDiscardEndTurn(gs))return;
+    kickoffEndTurnSeq({...gs,_mpResumePostDiscardEndTurn:undefined});
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[gs,isMultiplayer,isBlocked]);
+
   // 执行自动从右侧弃牌
   useEffect(()=>{
     if(!gs?._mpAutoDiscard)return;
     setGs(p=>p?{...p,_mpAutoDiscard:undefined}:p);
-    if(!isMultiplayer||gs.gameOver||gs.phase!=='DISCARD_PHASE'||!isLocalCurrentTurn(gs))return;
+    if(!isMultiplayer||gs.gameOver||gs.phase!=='DISCARD_PHASE'||!isLocalCurrentTurn(gs)||gs._mpEndTurnDiscardResolved)return;
     autoDiscardRef.current?.();
   },[gs,isMultiplayer]);
 
@@ -3670,7 +3756,10 @@ export default function Game(){
         vw={vw}
         vh={vh}
         handleUiSfxCapture={handleUiSfxCapture}
-        startNewGame={startNewGame}
+        startNewGame={()=>{
+          if(performance.now()<roomExitSoloStartBlockedUntilRef.current)return;
+          startNewGame();
+        }}
         handleMultiplayer={handleMultiplayer}
         multiLoading={multiLoading}
         onOpenAbout={()=>setModal('about')}
@@ -3708,7 +3797,7 @@ export default function Game(){
           playerUUID={playerUUID}
           cdType={cdType}
           cdSecondsLeft={cdSecondsLeft}
-          onClose={closeRoomModal}
+          onClose={closeRoomModalWithInputGuard}
           onTogglePrivacy={handleTogglePrivacy}
           onSetReady={handleSetReady}
           onCopyRoomId={()=>copyRoomIdToClipboard(roomModal.roomId)}
@@ -3784,7 +3873,7 @@ export default function Game(){
     const{winner,winnerIdx}=gs.gameOver;
     const gameOverFullLog=normalizeLogForViewer(
       revealLocalSwapTakenCards(buildCompleteGameOverLog(gs,visibleLogRef.current),gs),
-      {isMultiplayer:!!gs._isMP,myName:gs.players?.[0]?.name},
+      {isMultiplayer:!!gs._isMP,myName:gs.players?.[0]?.name,playerNames:gs.players?.map(player=>player.name)},
     );
     const myRole=gs.players[0].role;
     const iWon=winner==='LOSE'||winner==='LOSE_ALL'?false
@@ -3824,16 +3913,7 @@ export default function Game(){
       <GameResultScreen players={gs.players} gameOver={gs.gameOver} iWon={iWon} isMultiplayer={isMultiplayer}
         onClickCapture={handleUiSfxCapture}
         onReturnRoom={() => {
-              // 先直接发送 gameEnd（在 state 重置前），避免 useEffect 因 isMultiplayer=false 跳过发送
-              if(!gameEndSentRef.current&&socketRef.current?.connected){
-                gameEndSentRef.current=true;
-                // 确定获胜者身份
-                let winnerRole = null;
-                if (gs?.gameOver?.winner === '寻宝者' || gs?.gameOver?.winner === '追猎者' || gs?.gameOver?.winner === '邪祀者') {
-                  winnerRole = gs.gameOver.winner;
-                }
-                socketRef.current.emit('gameEnd',{uuid:playerUUID,roomId:roomModal?.roomId,winnerRole});
-              }
+            const confirmed=requestReturnToRoom(()=>{
               gameOverPresentationFrozenRef.current=true;
               clearMultiplayerReplayState();
               setIsMultiplayer(false);isMultiplayerRef.current=false;
@@ -3843,7 +3923,8 @@ export default function Game(){
               setShowGodResurrection(false);
               setShowFullLog(false);
               setGs(null);
-
+            });
+            return confirmed;
         }}
         onRestart={() => startNewGame({skipTutorialPrompt:true})}
         onHome={() => {setModal(null);setShowGodResurrection(false);setShowFullLog(false);setGs(null);}}
@@ -4043,6 +4124,14 @@ export default function Game(){
       consumedVisualEventIdsRef.current,
       'tsg turn-start draw'
     );
+    const playTsgTurnStartDrawQueue=(queue,state,callback,commitState=state)=>{
+      const meta=tsgTurnStartDrawQueueMeta(state,queue);
+      if(state?._isMP)broadcastAnimTransaction(state,queue,{
+        context:'tsgTurnStartDraw',barrier:callback?'continuation':'decision',
+        beforePlayers:baseGsAfterDecision.players,beforeDiscard:baseGsAfterDecision.discard,
+      });
+      triggerAnimQueue(queue,commitState,callback,meta);
+    };
     let P=copyPlayers(baseGsAfterDecision.players),D=[...baseGsAfterDecision.deck],Disc=[...baseGsAfterDecision.discard],L=[...baseGsAfterDecision.log];
     const abilityData=baseGsAfterDecision.abilityData||{};
     const turnOwner=Number.isInteger(abilityData._turnOwner)
@@ -4054,6 +4143,7 @@ export default function Game(){
           :0;
     const drawerIdx=P[turnOwner]?turnOwner:0;
     const drawerName=localDisplayName(drawerIdx,P[drawerIdx]?.name||'该角色');
+    const drawerLogName=baseGsAfterDecision._isMP?(P[drawerIdx]?.name||'该角色'):drawerName;
     const isAiDrawer=isAiSeat(baseGsAfterDecision,drawerIdx)&&!baseGsAfterDecision._isMP;
     const extraDrawReady=!!abilityData._tsgExtraDrawReady;
     if(!extraDrawReady){
@@ -4081,7 +4171,7 @@ export default function Game(){
           statePatchStep({players:P,log:L,abilityData:cleanedAbilityData}),
           {type:'TURN_BOUNDARY_PAUSE',durationMs:160},
         ];
-        triggerAnimQueue(popQueue,null,()=>_tsgContinueTurnStartDraw(poppedGs),tsgTurnStartDrawQueueMeta(poppedGs,popQueue));
+        playTsgTurnStartDrawQueue(popQueue,poppedGs,()=>_tsgContinueTurnStartDraw(poppedGs),null);
         return;
       }
     }
@@ -4131,7 +4221,7 @@ export default function Game(){
     const drawLogs=[];
     const statLogs=[];
     if(res.reshuffleLog)drawLogs.push(res.reshuffleLog);
-    if(res.drawnCard&&!res.kept)drawLogs.push(continuingSlime?`【无定形体】${drawerName}${drawerName==='你'?'':' '}额外摸到 ${drawCardDecisionText(res.drawnCard)}`:`${drawerName} 摸到 ${drawCardDecisionText(res.drawnCard)}`);
+    if(res.drawnCard&&!res.kept)drawLogs.push(continuingSlime?`【无定形体】${drawerLogName}${drawerLogName==='你'?'':' '}额外摸到 ${drawCardDecisionText(res.drawnCard)}`:`${drawerLogName} 摸到 ${drawCardDecisionText(res.drawnCard)}`);
     if(res.effectMsgs?.length){
       if(res.needGodChoice||res.pendingAiGodChoice||res.statePatch?._pendingAiGodChoice){
         const split=splitGodEncounterReplayLogs(res.effectMsgs);
@@ -4225,21 +4315,21 @@ export default function Game(){
         :{godCard:res.drawnCard,drawerIdx,godEncounterCost:res.godEncounterCost};
       const newGs={...baseMeta,...(res.statePatch||{}),_visualEvents:continuationVisualEvents,phase,abilityData:{...godAbilityData,...continuationAbility},drawReveal:null,selectedCard:null,_drawnCard:res.drawnCard};
       const queue=buildResolvedDrawQueue(newGs);
-      triggerAnimQueue(queue,newGs,undefined,tsgTurnStartDrawQueueMeta(newGs,queue));
+      playTsgTurnStartDrawQueue(queue,newGs);
       return;
     }
     const win=hasEffectDecisionState(res.statePatch)?null:checkWin(P,baseGsAfterDecision._isMP);
     if(win){
       const newGs={...baseMeta,gameOver:win,phase:'ACTION',drawReveal:null,selectedCard:null,abilityData:{},...(res.statePatch||{}),_visualEvents:continuationVisualEvents};
       const queue=buildResolvedDrawQueue(newGs);
-      triggerAnimQueue(queue,newGs,undefined,tsgTurnStartDrawQueueMeta(newGs,queue));
+      playTsgTurnStartDrawQueue(queue,newGs);
       return;
     }
     if(res.discardedDrawnCard){
       const finalPhase=isAiDrawer?'AI_TURN':'ACTION';
       const newGs={...baseMeta,...(res.statePatch||{}),_visualEvents:continuationVisualEvents,phase:finalPhase,drawReveal:null,selectedCard:null,abilityData:continuationAbility};
       const queue=buildResolvedDrawQueue(newGs,{discarded:true});
-      triggerAnimQueue(queue,newGs,shouldContinueAfterResolvedSlimeDraw(finalPhase)?()=>_tsgContinueTurnStartDraw(newGs):undefined,tsgTurnStartDrawQueueMeta(newGs,queue));
+      playTsgTurnStartDrawQueue(queue,newGs,shouldContinueAfterResolvedSlimeDraw(finalPhase)?()=>_tsgContinueTurnStartDraw(newGs):undefined);
       return;
     }
     if(res.kept||hasEffectDecisionState(res.statePatch)){
@@ -4250,12 +4340,12 @@ export default function Game(){
       const finalAbilityData=pendingAiGodChoice?{...pendingAiGodChoice}:decisionState.abilityData;
       const newGs={...baseMeta,...(res.statePatch||{}),_visualEvents:continuationVisualEvents,phase:finalPhase,drawReveal:null,selectedCard:null,abilityData:{...finalAbilityData,...continuationAbility}};
       const queue=buildResolvedDrawQueue(newGs,{discarded:false});
-      triggerAnimQueue(queue,newGs,shouldContinueAfterResolvedSlimeDraw(finalPhase)?()=>_tsgContinueTurnStartDraw(newGs):undefined,tsgTurnStartDrawQueueMeta(newGs,queue));
+      playTsgTurnStartDrawQueue(queue,newGs,shouldContinueAfterResolvedSlimeDraw(finalPhase)?()=>_tsgContinueTurnStartDraw(newGs):undefined);
       return;
     }
     const newGs={...baseMeta,phase:'DRAW_REVEAL',drawReveal:{card:res.drawnCard,msgs:res.effectMsgs,needsDecision:!!res.needsDecision,forcedKeep:!!res.forcedKeep,drawerIdx,drawerName:P[drawerIdx].name,sourcePile:res.sourcePile,fromTsathogguaSlime:!!continuingSlime},selectedCard:null,abilityData:continuationAbility};
-    const revealQueue=[{type:'DRAW_CARD',card:res.drawnCard,triggerName:drawerName,targetPid:drawerIdx,msgs:drawLogs}];
-    triggerAnimQueue(revealQueue,newGs,undefined,tsgTurnStartDrawQueueMeta(newGs,revealQueue));
+    const revealQueue=buildResolvedDrawQueue(newGs);
+    playTsgTurnStartDrawQueue(revealQueue,newGs);
   }
 
   function _cthContinueRestDraws(baseGsAfterDecision){
@@ -4440,7 +4530,7 @@ export default function Game(){
       msgs,
       context,
       barrier,
-      coveredEventIds:Array.isArray(coveredEventIds)?coveredEventIds:getAnimationQueueVisualEventIds(steps),
+      coveredEventIds:Array.isArray(coveredEventIds)?coveredEventIds:getVisualEventIdsCoveredByAnimationQueue(state,steps),
       beforePlayers,
       beforeDiscard,
       zhuLight:state.zhuLight||null,
@@ -4461,6 +4551,14 @@ export default function Game(){
     // 远端重播仍按上面的完整 queue 执行。
     const playQueue=Array.isArray(options.playSteps)?options.playSteps:queue;
     triggerAnimQueue(playQueue,state,callback,{...AUTHORITATIVE_QUEUE_META,preserveQueueOrder:true});
+  }
+
+  function broadcastEndTurnReplayPresentation(state,queue){
+    const pendingGs=broadcastEndTurnReplaySyncDelta(state);
+    const existingIds=new Set((state?._visualEvents||[]).map(event=>event.id));
+    const replayEvent=(pendingGs?._visualEvents||[]).find(event=>event.type===VISUAL_EVENT.ENDLESS_CORRIDOR_REPLAY&&!existingIds.has(event.id));
+    // 用同一包装事件为尚无归属的步骤补上 ID；已登记的检定和伤害事件保留自己的 ID。
+    return {pendingGs,queue:replayEvent?compileVisualEventToAnimSteps(replayEvent,pendingGs):queue};
   }
 
   function beginEndTurnReplay(baseGs,P,D,Disc,L,preQueue=[]){
@@ -4485,8 +4583,8 @@ export default function Game(){
     const queue=[...slimePreQueue,...preQueue,endlessCorridorTunnelStep()];
     appendEndTurnReplaySyncQueue(queue,nextState.log?.slice((baseGs.log||[]).length)||[]);
     // 提前广播初始无尽通道动画，让远端同步开始播放
-    if(nextState._isMP)broadcastEndTurnReplaySyncDelta(nextState);
-    triggerAnimQueue(queue,nextState,()=>continueEndTurnReplay(nextState),authoritativeEndTurnReplayQueueMeta(nextState,queue,consumedVisualEventIdsRef.current));
+    const presentation=broadcastEndTurnReplayPresentation(nextState,queue);
+    triggerAnimQueue(presentation.queue,presentation.pendingGs,()=>continueEndTurnReplay(presentation.pendingGs),authoritativeEndTurnReplayQueueMeta(presentation.pendingGs,presentation.queue,consumedVisualEventIdsRef.current));
     return true;
   }
 
@@ -4494,7 +4592,6 @@ export default function Game(){
     if(!stateLike?._endTurnReplay)return false;
     const replay=stateLike._endTurnReplay;
     let P=copyPlayers(stateLike.players||[]);
-    const broadcastEndTurnReplayDecisionState=decisionState=>broadcastEndTurnReplaySyncDelta(decisionState);
     const currentReplay=getCurrentEndTurnReplayCard({...stateLike,players:P});
     if(currentReplay){
       const {actorIndex,index,card}=currentReplay;
@@ -4524,10 +4621,10 @@ export default function Game(){
           ...encounter.replayPatch};
         const split=splitAnimBoundLogs(L.slice((stateLike.log||[]).length));
         const statQ=bindAnimLogChunks(compileFreshVisualEventQueue(stateLike,newGs),{statLogs:split.stat});
-        const queue=[{type:'DRAW_CARD',card,triggerName:'无尽通道',targetPid:actorIndex,skipTravel:true,msgs:split.preStat.length?split.preStat:[encounter.effectMsg]},...statQ];
+        const queue=[{type:'DRAW_CARD',card,triggerName:'无尽通道',targetPid:actorIndex,skipTravel:true,msgs:split.preStat},...statQ];
         appendEndTurnReplaySyncQueue(queue,L.slice((stateLike.log||[]).length));
-        const pendingGs=broadcastEndTurnReplayDecisionState(newGs,queue,L.slice((stateLike.log||[]).length));
-        triggerAnimQueue(queue,pendingGs,undefined,authoritativeEndTurnReplayQueueMeta(pendingGs,queue,consumedVisualEventIdsRef.current));
+        const presentation=broadcastEndTurnReplayPresentation(newGs,queue);
+        triggerAnimQueue(presentation.queue,presentation.pendingGs,undefined,authoritativeEndTurnReplayQueueMeta(presentation.pendingGs,presentation.queue,consumedVisualEventIdsRef.current));
         return true;
       }
       const zoneDraw=buildEndTurnReplayZoneDraw({stateLike,players:P,replay,actorIndex,index,card,actorName:P[actorIndex]?.name||'你'});
@@ -4563,13 +4660,13 @@ export default function Game(){
         const effectQueue=bindAnimLogChunks(compileFreshVisualEventQueue(zoneDraw.state,newGs),splitAnimBoundLogs(L.slice((stateLike.log||[]).length)));
         const queue=[zoneDraw.drawStep,...effectQueue,statePatchStep({players:P,deck:D,discard:Disc,log:L,phase:newGs.phase,drawReveal:newGs.drawReveal,abilityData:newGs.abilityData})];
         appendEndTurnReplaySyncQueue(queue,L.slice((stateLike.log||[]).length));
-        const pendingGs=broadcastEndTurnReplayDecisionState(newGs,queue,L.slice((stateLike.log||[]).length));
-        triggerAnimQueue(queue,pendingGs,()=>{if(pendingGs.phase==='ACTION'&&!pendingGs.gameOver)continueEndTurnReplay(pendingGs);},authoritativeEndTurnReplayQueueMeta(pendingGs,queue,consumedVisualEventIdsRef.current));
+        const presentation=broadcastEndTurnReplayPresentation(newGs,queue);
+        triggerAnimQueue(presentation.queue,presentation.pendingGs,()=>{if(presentation.pendingGs.phase==='ACTION'&&!presentation.pendingGs.gameOver)continueEndTurnReplay(presentation.pendingGs);},authoritativeEndTurnReplayQueueMeta(presentation.pendingGs,presentation.queue,consumedVisualEventIdsRef.current));
         return true;
       }
       appendEndTurnReplaySyncQueue([zoneDraw.drawStep],zoneDraw.drawStep.msgs);
-      const pendingGs=broadcastEndTurnReplayDecisionState(zoneDraw.state,[zoneDraw.drawStep],zoneDraw.drawStep.msgs);
-      triggerAnimQueue([zoneDraw.drawStep],pendingGs,undefined,authoritativeEndTurnReplayQueueMeta(pendingGs,[zoneDraw.drawStep],consumedVisualEventIdsRef.current));
+      const presentation=broadcastEndTurnReplayPresentation(zoneDraw.state,[zoneDraw.drawStep]);
+      triggerAnimQueue(presentation.queue,presentation.pendingGs,undefined,authoritativeEndTurnReplayQueueMeta(presentation.pendingGs,presentation.queue,consumedVisualEventIdsRef.current));
       return true;
     }
     const cleaned=buildEndTurnReplayFinishedState({stateLike,players:P});
@@ -4682,6 +4779,7 @@ export default function Game(){
   // 黄液(蟾蜍之神)发放事件：PASSIVE_GOD，排在 CTH 之后、无尽通道之前。
   // ponytail: 发放逻辑暂与 beginEndTurnReplay 的内联版并存；Stage 6 收口后删除内联版。
   function runTsgSlimeGrantEvent(state){
+    if(state._tsgSlimeGrantedAtTurnEnd)return advanceEndTurnSeq(state);
     const P=copyPlayers(state.players);
     const L=[...state.log];
     const slimeLog=[];
@@ -5496,7 +5594,11 @@ export default function Game(){
     const discardQueueMeta=dr.fromEndTurnReplay
       ?authoritativeEndTurnReplayQueueMeta(newGs,queue,consumedVisualEventIdsRef.current)
       :strictActionQueueMeta(newGs,queue,consumedVisualEventIdsRef.current,'draw discard');
-    if(dr.fromEndTurnReplay)appendEndTurnReplaySyncQueue([...queue,statePatchStep({players:P,discard:nextDiscard})],nextLog.slice(gs.log.length));
+    if(dr.fromEndTurnReplay){
+      appendEndTurnReplaySyncQueue([...queue,statePatchStep({players:P,discard:nextDiscard})],nextLog.slice(gs.log.length));
+      // 此次弃牌已在本地播放；先发送它的增量，后续摸牌包装不能再次包含这段动画。
+      broadcastEndTurnReplaySyncDelta(newGs);
+    }
     else if(newGs._isMP)broadcastAnimTransaction(newGs,queue,{context:'drawDiscard',barrier:'continuation',msgs:[discardLog],beforePlayers:gs.players,beforeDiscard:gs.discard});
     // CTH fromRest: after discarding, process remaining draws then advance turn
     if(balanceDecision?.phase){
@@ -5568,7 +5670,7 @@ export default function Game(){
     setGsWithApophisTargetAnim({...gs,players:P,deck:D,discard:Disc,phase:targetPlayer.revealHand?'SWAP_SELECT_TARGET_CARD':'SWAP_STEAL_CARD',
       drawReveal:null,
       abilityData:{swapTi:ti,preSkillRevealed:gs.abilityData?.preSkillRevealed},
-      log:[...L,`你${gs.globalOnlySwapOwner!==null?'':'（寻宝者）'}对 ${gs.players[ti].name} 【掉包】，请选择要抽取的牌`],
+      log:[...L,`${gs._isMP?`${P[0].name} `:'你'}${gs.globalOnlySwapOwner!==null?'':'（寻宝者）'}对 ${gs.players[ti].name} 【掉包】，请选择要抽取的牌`],
       ...apophisNightPatch(night)});
     // 教学提示等暗抽洗牌动画结束后再出现，与骰子动画定格类似
     if(tutorialNext&&tutorialNext!==TUTORIAL_FLOW.TREASURE_STEAL_CARD)setTutorialStep(tutorialNext);
@@ -5676,11 +5778,20 @@ export default function Game(){
     });
     if(slimeDecision)nextGs={...nextGs,phase:'TSG_SLIME_BALANCE',abilityData:slimeDecision};
     const win=slimeDecision?null:checkWin(players,gs._isMP);
-    if(win)nextGs={...nextGs,phase:'ACTION',abilityData:buildTargetContinuationAbilityData(abilityData),gameOver:win};
-    const queueWithStats=queue.length?queue:compileFreshVisualEventQueue(gs,{...gs,players,deck,discard,log,...extraPatch});
-    const queueWithPatch=queueWithStats.length
-      ?[...queueWithStats,statePatchStep({players,deck,discard,log,...extraPatch})]
+    if(win)nextGs={...nextGs,phase:'ACTION',gameOver:win};
+    const cancelledGod=abilityData.pendingGodChoice?.godCard;
+    const cancelledDrawer=abilityData.pendingGodChoice?.drawerIdx??abilityData.pendingGodChoice?.playerIndex??turnOwner;
+    const cancelledGodQueue=cancelledGod&&players[cancelledDrawer]?.isDead
+      ?compileFreshVisualEventQueue(gs,nextGs).filter(step=>step.type==='DISCARD'&&step.card?.id===cancelledGod.id)
+      :[];
+    const queueWithStats=queue.length?[...queue,...cancelledGodQueue]:compileFreshVisualEventQueue(gs,nextGs);
+    let queueWithPatch=queueWithStats.length
+      ?[...queueWithStats,statePatchStep({players:nextGs.players,deck:nextGs.deck,discard:nextGs.discard,
+        log:nextGs.log,...extraPatch,_visualEvents:nextGs._visualEvents,phase:nextGs.phase,abilityData:nextGs.abilityData})]
       :queueWithStats;
+    if(win&&cancelledGod&&players[cancelledDrawer]?.isDead&&queueWithPatch.length){
+      queueWithPatch=queueWithPatch.map((step,index)=>({...step,terminalBoundary:index===queueWithPatch.length-1}));
+    }
     finishTargetContinuation({
       queue:queueWithPatch,
       nextGs,
@@ -5769,6 +5880,16 @@ export default function Game(){
     const settleQueue=losses.length
       ?compileFreshVisualEventQueue(gs,{...gs,players:P,deck:D,discard:Disc,log:L,...inspectionMetaFields})
       :[];
+    if(abilityData.pendingGodChoice?.godCard&&inspectionMeta.abilityData?.type==='etherealizeRedirect'){
+      // Encounter SAN can reveal an inspection with its own pending HP loss.
+      // Finish that registered reaction before restoring the god response.
+      const pendingDecision={...buildTargetContinuationAbilityData(abilityData),
+        ...inspectionMeta.abilityData,pendingGodChoice:abilityData.pendingGodChoice,_turnOwner:turnOwner};
+      const nextGs={...gs,players:P,deck:D,discard:Disc,log:L,...inspectionMetaFields,
+        phase:'ETHEREALIZE_DECISION',abilityData:pendingDecision};
+      finishTargetContinuation({queue:[...preQueue,...settleQueue],nextGs});
+      return;
+    }
     finishEtherealizeDecision({
       players:P,
       deck:D,
@@ -5870,12 +5991,11 @@ export default function Game(){
   }
 
 
-  function finishTargetContinuation({queue=[],nextGs,continueRest=false,continueTurnStartDraw=false}){
+  function finishTargetContinuation({queue=[],nextGs,continueRest=false,continueTurnStartDraw=false,caveDuelResolutionId=null,sharedBuryResolutionId=null}){
     const pendingIncome=nextGs?.abilityData?.pendingZoneIncome;
     queue=mergeApophisTargetQueue(queue,gs,nextGs);
     if((nextGs?.phase==='ACTION'||nextGs?.phase==='AI_TURN')&&nextGs?.abilityData?.pendingInspectionContinuation?.targets?.length){
       const pendingContinuation=nextGs.abilityData.pendingInspectionContinuation;
-      const beforeContinuationPlayers=copyPlayers(nextGs.players||[]);
       const beforeContinuationLog=[...(Array.isArray(nextGs.log)?nextGs.log:[])];
       const oldInspectionSeq=nextGs._inspectionSeq??gs._inspectionSeq??0;
       const continuationMeta=makeInspectionMeta(nextGs);
@@ -5892,11 +6012,10 @@ export default function Game(){
       // 续播的检定已在 continuationQueue 中播放，标记为已见，避免自动检定 useEffect 再重播一次
       if(freshInspectionEvents.length)markInspectionEventsSeen(freshInspectionEvents);
       const continuationQueue=freshInspectionEvents.length
-        ? buildInspectionEventFlow(
-          {players:beforeContinuationPlayers,log:beforeContinuationLog},
-          freshInspectionEvents,
-          {compileFreshVisualEventQueue,copyPlayers}
-        ).queue
+        ? compileFreshVisualEventQueue(nextGs,{
+          ...nextGs,...processed.inspectionMeta,
+          players:processed.P,deck:processed.D,discard:processed.Disc,log:processed.log,
+        })
         : [];
       const {pendingInspectionContinuation: _pendingInspectionContinuation, ...restAbilityData}=nextGs.abilityData||{};
       const nextAbilityData=processed.inspectionMeta.abilityData?.type
@@ -5940,9 +6059,10 @@ export default function Game(){
       nextGs={...nextGs,players,discard,abilityData};
       if(income){
         const {card,drawerIdx,dest}=income;
+        const recipient=nextGs._isMP?players[drawerIdx].name:localDisplayName(drawerIdx,players[drawerIdx].name);
         const msg=dest==='discard'
-          ?`${localDisplayName(drawerIdx,players[drawerIdx].name)} 已死亡，待收入的 ${cardLogText(card,{alwaysShowName:true})} 放入弃牌堆`
-          :`${localDisplayName(drawerIdx,players[drawerIdx].name)} 收入了 ${cardLogText(card,{alwaysShowName:true})}`;
+          ?`${recipient} 已死亡，待收入的 ${cardLogText(card,{alwaysShowName:true})} 放入弃牌堆`
+          :`${recipient} 收入了 ${cardLogText(card,{alwaysShowName:true})}`;
         nextGs={...nextGs,log:[...nextGs.log,msg],...appendPublicCardGainTriggers(nextGs,players,drawerIdx,dest==='player'?[card]:[])};
         const win=nextGs.gameOver||checkWin(players,nextGs._isMP);
         if(win)nextGs={...nextGs,gameOver:win};
@@ -5966,10 +6086,21 @@ export default function Game(){
     };
     // Publish the effect and deferred income together, after the final queue
     // exists. Observers must not resume the turn between these two segments.
-    if(pendingIncome&&nextGs._isMP&&queue.length)broadcastAnimTransaction(nextGs,queue,{
+    if((caveDuelResolutionId||sharedBuryResolutionId)&&nextGs._isMP&&queue.length)broadcastAnimTransaction({...nextGs,...(caveDuelResolutionId?{_mpCaveDuelResolutionId:caveDuelResolutionId}:{_mpBuryAliveResolutionId:sharedBuryResolutionId})},queue,{
+      context:caveDuelResolutionId?'caveDuel':'buryAlive',barrier:sharedBuryResolutionId&&['ACTION','AI_TURN'].includes(nextGs.phase)?'continuation':'decision',msgs:nextGs.log.slice(gs.log.length),
+      beforePlayers:gs.players,beforeDiscard:gs.discard,
+    });
+    else if(sharedBuryResolutionId&&nextGs._isMP)broadcastMpStateBeforeLocalReplay({...nextGs,_mpBuryAliveResolutionId:sharedBuryResolutionId});
+    else if(pendingIncome&&nextGs._isMP&&queue.length)broadcastAnimTransaction(nextGs,queue,{
       context:'zoneEffectIncome',barrier:continuationRoute===TARGET_CONTINUATION_ROUTE.DECISION?'decision':'continuation',
       msgs:nextGs.log.slice(gs.log.length),beforePlayers:gs.players,beforeDiscard:gs.discard,
     });
+    if(continuationRoute===TARGET_CONTINUATION_ROUTE.ADVANCE_DEAD_TURN){
+      const advance=()=>applyNextTurnGs(startNextTurn(nextGs));
+      if(queue.length)triggerAnimQueue(queue,null,advance,continuationMeta);
+      else advance();
+      return;
+    }
     if(continuationRoute===TARGET_CONTINUATION_ROUTE.REST_DRAW){
       // AI 座位（单机 AI 对手）在梦访拉莱耶摸牌途中触发决策（如穴居人战争）后，
       // 交还给 aiStep 续跑剩余摸牌，而不是用座位0的本地续跑逻辑。
@@ -6050,12 +6181,12 @@ export default function Game(){
           from:{hp:playersBeforeSlimePop[targetIdx].hp,san:playersBeforeSlimePop[targetIdx].san},
           to:{hp:target.hp,san:target.san},
         };
-        L.push(`【撒托古亚的赐福黏液】${localDisplayName(targetIdx,target.name)} 牺牲黏液，将HP/SAN平分为 ${target.hp}/${target.san}`);
+        L.push(`【撒托古亚的赐福黏液】${gs._isMP?target.name:localDisplayName(targetIdx,target.name)} 牺牲黏液，将HP/SAN平分为 ${target.hp}/${target.san}`);
       }else{
-        L.push(`【撒托古亚的赐福黏液】${localDisplayName(targetIdx,target.name)} 已没有可牺牲的黏液`);
+        L.push(`【撒托古亚的赐福黏液】${gs._isMP?target.name:localDisplayName(targetIdx,target.name)} 已没有可牺牲的黏液`);
       }
     }else{
-      L.push(`【撒托古亚的赐福黏液】${localDisplayName(targetIdx,target.name)} 没有牺牲黏液`);
+      L.push(`【撒托古亚的赐福黏液】${gs._isMP?target.name:localDisplayName(targetIdx,target.name)} 没有牺牲黏液`);
     }
     const linkReaction=resolvePendingDamageLinkBreak(
       P,targetIdx,Disc,L,abilityData._turnOwner??gs.currentTurn,D,
@@ -6164,6 +6295,13 @@ export default function Game(){
         _statEvents:processed.inspectionMeta._statEvents,
         _statEventSeq:processed.inspectionMeta._statEventSeq,
       };
+      if(hasEffectDecisionState(processed.inspectionMeta)){
+        const decision=deriveEffectDecisionState(processed.inspectionMeta,{
+          baseAbilityData:buildTargetContinuationAbilityData({...abilityData,pendingSanInspection:null}),
+          turnOwner:abilityData._turnOwner??gs.currentTurn,
+        });
+        extraPatch={...extraPatch,phase:decision.phase,abilityData:decision.abilityData};
+      }
       inspected=(processed.inspectionMeta._inspectionSeq||0)>(gs._inspectionSeq||0);
       sanWin=checkWin(P,gs._isMP);
     }
@@ -6208,6 +6346,7 @@ export default function Game(){
       log:L,
       abilityData:{...abilityData,pendingSanInspection:null},
       turnOwner:abilityData._turnOwner??gs.currentTurn,
+      phase:extraPatch.phase||null,
       extraPatch,
     });
     const slimeQueue=useSlime?[
@@ -6222,7 +6361,7 @@ export default function Game(){
       }]:[]),
       statePatchStep({players:preInspectionGs.players})
     ]:[];
-    let finalNextGs={...nextGs,abilityData:buildTargetContinuationAbilityData({...abilityData,pendingSanInspection:null}),...(win?{gameOver:win}:{})};
+    let finalNextGs={...nextGs,...(win?{gameOver:win}:{})};
     if(!win&&(abilityData._pendingTurnStartPoison||abilityData._pendingTurnStartLinkHeals)){
       finalNextGs=continueTurnStartAfterDamageReaction(finalNextGs);
       if(finalNextGs.phase==='TSG_SLIME_BALANCE'){
@@ -6246,7 +6385,11 @@ export default function Game(){
     const finalDeathQueue=!inspected&&finalDeathEvents.length
       ?statEventsToAnimQueue(finalDeathEvents,beforeFinalDeathPlayers,L.slice(gs.log.length))
       :[];
-    const queue=[...slimeQueue,...inspectionReplay.queue,...finalDeathQueue];
+    let queue=[...slimeQueue,...inspectionReplay.queue,...finalDeathQueue];
+    if(win&&P[abilityData.pendingGodChoice?.drawerIdx??abilityData.pendingGodChoice?.playerIndex??targetIdx]?.isDead
+      &&abilityData.pendingGodChoice?.godCard&&queue.length){
+      queue=queue.map((step,index)=>({...step,terminalBoundary:index===queue.length-1}));
+    }
     if(!abilityData.pendingZoneIncome&&!broadcastSlimeTransaction(finalNextGs,queue,finalNextGs.log.slice(gs.log.length))&&finalNextGs._isMP)broadcastMpStateBeforeLocalReplay(finalNextGs);
     finishTargetContinuation({
       queue,
@@ -6402,6 +6545,7 @@ export default function Game(){
     const duelAnim={type:'CAVE_DUEL',sourceIdx:caveDuelSource,targetIdx:ti,sourceCard,targetCard,winnerIdx,msgs:L.slice(-1)};
     finishTargetContinuation({
       queue:[duelAnim],
+      caveDuelResolutionId:gs._isMP?gs.abilityData?.caveDuelId:null,
       nextGs,
       continueRest:!!gs.abilityData?.fromRest,
     });
@@ -6430,6 +6574,15 @@ export default function Game(){
         : {targetCardIndex:resolvedCardIndex,targetCard:playerCard}),
     };
 
+    if(gs._isMP){
+      // The server locks one choice per seat and reveals only after both commit.
+      if(!gs.abilityData.caveDuelId||gs.abilityData.caveDuelReady
+        ||gs.abilityData[selectingSource?'sourceCardChosen':'targetCardChosen']
+        ||gs.abilityData[selectingSource?'sourceCard':'targetCard'])return;
+      const waitGs={...gs,abilityData:ad};
+      if(broadcastMpStateBeforeLocalReplay(waitGs))setGs(waitGs);
+      return;
+    }
     if(ad.sourceCard&&ad.targetCard){
       executeCaveDuel(
         P,
@@ -6587,7 +6740,7 @@ export default function Game(){
     let P=copyPlayers(gs.players),D=[...gs.deck],Disc=[...gs.discard];
     const [chosenCard]=revealedCards.splice(cardIndex,1);
     P[pickerIdx].hand.push(chosenCard);
-    const L=[...gs.log,`【先到先得】${localDisplayName(pickerIdx,P[pickerIdx].name)}选择了 ${cardLogText(chosenCard,{alwaysShowName:true})}`];
+    const L=[...gs.log,`【先到先得】${gs._isMP?`${P[pickerIdx].name} `:localDisplayName(pickerIdx,P[pickerIdx].name)}选择了 ${cardLogText(chosenCard,{alwaysShowName:true})}`];
     const proliferatingZPatch=appendPublicCardGainTriggers(gs,P,pickerIdx,chosenCard);
     const nextPickIndex=pickIndex+1;
     const win=checkWin(P,gs._isMP);
@@ -6705,7 +6858,7 @@ export default function Game(){
       balanceStatPatch=buildStatChangeStatePatch(activeGs,damageDecision);
     }
     grantTurnScopedGodPowerImmunity(P[actorIdx], getCurrentExecutionTurnOwner(activeGs, actorIdx));
-    L.push(`【引燃火把】${localDisplayName(actorIdx,P[actorIdx]?.name)} 本回合不受邪神之力影响`);
+    L.push(`【引燃火把】${activeGs._isMP?P[actorIdx]?.name:localDisplayName(actorIdx,P[actorIdx]?.name)} 本回合不受邪神之力影响`);
     const discardEvent=(
       !discardedCardIsDerived&&
       discardedCard.type!=='blankZone'
@@ -6851,6 +7004,7 @@ export default function Game(){
       setRoleRevealAnim(null);
       pendingMpRawQueueRef.current=[];
       pendingMpLatestStateRawRef.current=null;
+      recentMpAnimatedRawSignaturesRef.current=[];
       consumedVisualEventIdsRef.current=new Set();
       mpRoleRevealedRef.current=true;
       mpOpeningRoleRevealPendingRef.current=false;
@@ -7263,7 +7417,11 @@ export default function Game(){
     :null;
 
   function buryAliveSelectCard(cardIndex, allowAi=false){
-    const abilityData=gs.abilityData||{};
+    const state=gs._isMP&&Array.isArray(gs.abilityData?.buryAliveChoices)?(latestGsRef.current||gs):gs;
+    if(gs._isMP&&Array.isArray(gs.abilityData?.buryAliveChoices)
+      &&(state.phase!=='BURY_ALIVE_SELECT'||state.abilityData?.buryAliveId!==gs.abilityData?.buryAliveId
+        ||pendingGsRef.current||animQueueRef.current.length))return;
+    const abilityData=state.abilityData||{};
     const targets=abilityData.targets||[];
     const choices=Array.isArray(abilityData.buryAliveChoices)?abilityData.buryAliveChoices:null;
     const actorIdx=choices
@@ -7271,20 +7429,26 @@ export default function Game(){
       :targets[abilityData.targetIndex||0];
     if((!isLocalSeatIndex(actorIdx)&&!allowAi)||cardIndex<0)return;
     if(choices){
-      const buriedCard=gs.players?.[actorIdx]?.hand?.[cardIndex];
+      const buriedCard=state.players?.[actorIdx]?.hand?.[cardIndex];
       if(!buriedCard)return;
       const nextChoices=[...choices];
       nextChoices[actorIdx]={cardId:buriedCard.id,cardIndex};
-      const nextGs={...gs,abilityData:{...abilityData,buryAliveChoices:nextChoices,buryAliveSelectedIndex:null}};
+      const nextGs={...state,abilityData:{...abilityData,buryAliveChoices:nextChoices,buryAliveSelectedIndex:null}};
       broadcastMpStateBeforeLocalReplay(nextGs);
-      setGs(nextGs);
+      setGs(previous=>{
+        if(previous?.phase!=='BURY_ALIVE_SELECT'||previous.abilityData?.buryAliveId!==abilityData.buryAliveId)return previous;
+        const currentChoices=[...(previous.abilityData?.buryAliveChoices||[])];
+        if(currentChoices[actorIdx])return previous;
+        currentChoices[actorIdx]=nextChoices[actorIdx];
+        return {...previous,abilityData:{...previous.abilityData,buryAliveChoices:currentChoices,buryAliveSelectedIndex:null}};
+      });
       return;
     }
     let P=copyPlayers(gs.players),D=[...gs.deck],Disc=[...gs.discard];
     if(!P[actorIdx]?.hand?.[cardIndex])return;
     const [buriedCard]=P[actorIdx].hand.splice(cardIndex,1);
     D.push(buriedCard);
-    const actorName=localDisplayName(actorIdx,P[actorIdx]?.name);
+    const actorName=gs._isMP?P[actorIdx]?.name:localDisplayName(actorIdx,P[actorIdx]?.name);
     const L=[...gs.log,`【活埋】${actorName} 将 ${cardLogText(buriedCard,{alwaysShowName:true})} 放到了牌堆底`];
     const nextTargetIndex=(abilityData.targetIndex||0)+1;
     if(nextTargetIndex>=targets.length){
@@ -7323,7 +7487,16 @@ export default function Game(){
   function resolveSharedBuryAlive(state,autoFill=false){
     const abilityData=state?.abilityData||{};
     const targets=abilityData.targets||[];
-    if(state?.phase!=='BURY_ALIVE_SELECT'||!Array.isArray(abilityData.buryAliveChoices)||!isLocalSeatIndex(abilityData.source))return false;
+    if(state?.phase!=='BURY_ALIVE_SELECT'||!Array.isArray(abilityData.buryAliveChoices))return false;
+    if(abilityData.buryAliveId?abilityData.buryAliveResolverUuid!==playerUUIDRef.current:!isLocalSeatIndex(abilityData.source))return false;
+    if(state._isMP){
+      if(!abilityData.buryAliveId)return false;
+      if(autoFill){
+        socketRef.current?.emit('mpStateSync',{roomId:roomModal?.roomId,matchId:state._mpMatchId,gs:derotateGs(state,myPlayerIndexRef.current),buryAliveTimeout:true});
+        return false;
+      }
+      if(!abilityData.buryAliveReady)return false;
+    }
     const choices=[...abilityData.buryAliveChoices];
     if(autoFill){
       targets.forEach(targetIdx=>{
@@ -7344,7 +7517,7 @@ export default function Game(){
       const playersBefore=copyPlayers(P);
       const [buriedCard]=P[targetIdx].hand.splice(cardIndex,1);
       D.push(buriedCard);
-      const msg=`【活埋】${localDisplayName(targetIdx,P[targetIdx]?.name)} 将 ${cardLogText(buriedCard,{alwaysShowName:true})} 放到了牌堆底`;
+      const msg=`【活埋】${state._isMP?P[targetIdx]?.name:localDisplayName(targetIdx,P[targetIdx]?.name)} 将 ${cardLogText(buriedCard,{alwaysShowName:true})} 放到了牌堆底`;
       L.push(msg);
       queue.push(
         buryToDeckStep({fromPid:targetIdx,msgs:[msg],players:playersBefore}),
@@ -7353,11 +7526,12 @@ export default function Game(){
     });
     const turnOwner=abilityData._turnOwner??state.currentTurn;
     const nextGs=buildTargetContinuationGs({players:P,deck:D,discard:Disc,log:L,turnOwner,abilityData});
-    if(queue.length&&!abilityData.pendingZoneIncome)broadcastAnimTransaction(nextGs,queue,{context:'buryAlive',barrier:'continuation',msgs:L.slice(state.log.length),beforePlayers:state.players,beforeDiscard:state.discard});
+    if(queue.length&&!abilityData.pendingZoneIncome&&!abilityData.buryAliveId)broadcastAnimTransaction(nextGs,queue,{context:'buryAlive',barrier:'continuation',msgs:L.slice(state.log.length),beforePlayers:state.players,beforeDiscard:state.discard});
     finishTargetContinuation({
       queue,
       nextGs,
       continueRest:!!(abilityData.fromRest&&isLocalSeatIndex(abilityData.source)),
+      sharedBuryResolutionId:abilityData.buryAliveId||null,
     });
     return true;
   }
@@ -7461,7 +7635,7 @@ export default function Game(){
     const consumedIds = new Set([selectedHandCard.id, ...normalizedTop.map(card => card.id), ...normalizedBottom.map(card => card.id)]);
     if (consumedIds.size !== revealedCards.length) return;
     const sourcePointsById = new Map(revealedCards.map(card => [card.id, measureRevealedCardCenter(card)]));
-    const actorName = localDisplayName(actorIdx, P[actorIdx]?.name);
+    const actorName = gs._isMP ? P[actorIdx]?.name : localDisplayName(actorIdx, P[actorIdx]?.name);
     let L = [...gs.log, `【解读石刻】${actorName} 选择将 ${cardLogText(selectedHandCard, { alwaysShowName: true })} 收入手牌`];
     P[actorIdx].hand.push(selectedHandCard);
     const proliferatingZPatch = appendPublicCardGainTriggers(gs, P, actorIdx, selectedHandCard);
@@ -7562,8 +7736,8 @@ export default function Game(){
     setGs({...gs,players:P,phase:'SWAP_GIVE_CARD',drawReveal:null,skillUsed:true,
       abilityData:{...gs.abilityData,takenCard:taken},
       log:[...gs.log,targetWasRevealed
-        ?`你选择抽取了 ${cardLogText(taken,{alwaysShowName:true})}`
-        :'你暗抽了1张牌'
+        ?`${gs._isMP?`${P[0].name} `:'你'}选择抽取了 ${cardLogText(taken,{alwaysShowName:true})}`
+        :`${gs._isMP?`${P[0].name} `:'你'}暗抽了1张牌`
       ]}
     );
     if(tutorialNext)setTutorialStep(tutorialNext);
@@ -7698,7 +7872,7 @@ export default function Game(){
     if(gs._isMP){
       // 多人游戏：目标是真人玩家，让目标自己选择亮出哪张牌（20秒超时随机）
       // 暂停房主回合计时器：进入 HUNT_WAIT_REVEAL 子阶段，目标玩家选完后恢复
-      const waitMsg=`你（追猎者）追捕 ${P[ti].name}，等待对方亮出一张手牌…`;
+      const waitMsg=`${P[0].name}（追猎者）追捕 ${P[ti].name}，等待对方亮出一张手牌…`;
       const targetEvent=createHuntTargetEvent({
         sourceIdx:0,targetIdx:ti,msgs:[waitMsg],attemptId:huntAttemptId,
         targetResolutionEventId:night.targetResolutionEventId,
@@ -7753,6 +7927,7 @@ export default function Game(){
     const tutorialNext=myCardIdx>=0?getNextTutorialStepForAction(tutorialAction):null;
     const{huntTi}=gs.abilityData;
     let P=copyPlayers(gs.players),D=[...gs.deck],Disc=[...gs.discard],L=[...gs.log];
+    const actorName=gs._isMP?P[0].name:'你';
     if(myCardIdx>=0){
       const huntLogStart=L.length;
       const targetHandBefore=[...(P[huntTi]?.hand||[])];
@@ -7867,7 +8042,7 @@ export default function Game(){
              });
             const {state:lootSelectGs,queue}=buildHuntStageVisualTransaction({
               previousState:gs,
-              state:{...gs,players:P,deck:D,discard:Disc,log:[...L,`你（追猎者）从 ${P[huntTi].name} 的公开手牌中任选 ${Math.min(maxToTake,handCount)} 张！`],
+              state:{...gs,players:P,deck:D,discard:Disc,log:[...L,`${actorName}（追猎者）从 ${P[huntTi].name} 的公开手牌中任选 ${Math.min(maxToTake,handCount)} 张！`],
               phase:'HUNT_SELECT_CARD_FROM_PUBLIC',
               abilityData:{huntTi:huntTi,preSkillRevealed:gs.abilityData?.preSkillRevealed,maxToTake:Math.min(maxToTake,handCount)},
               },
@@ -7885,7 +8060,7 @@ export default function Game(){
             P[0].hand.push(...lootableHand);
             lootTransferCount=lootableHand.length;
             P[huntTi].hand=[];
-            L.push(`你夺取了 ${P[huntTi].name} 的全部公开手牌（${lootableHand.length} 张）！`);
+            L.push(`${actorName}${gs._isMP?' ':''}夺取了 ${P[huntTi].name} 的全部公开手牌（${lootableHand.length} 张）！`);
           }else{
             afterDamagePlayers=copyPlayers(defeatedEvent?.committedPlayers||P);
             afterDamageDiscard=[...Disc];
@@ -7896,7 +8071,7 @@ export default function Game(){
               const stolenCard=P[huntTi].hand.splice(randomIndex,1)[0];
               P[0].hand.push(stolenCard);
               lootTransferCount++;
-              L.push(`你从 ${P[huntTi].name} 的手牌中暗抽了一张 ${cardLogText(stolenCard)}！`);
+              L.push(`${actorName}${gs._isMP?' ':''}从 ${P[huntTi].name} 的手牌中暗抽了一张 ${cardLogText(stolenCard)}！`);
             }
             const remainingSettlement=splitKeptDestroyedDiscarded(P[huntTi].hand);
             lootDiscardCards=remainingSettlement.animationCards;
@@ -7969,7 +8144,7 @@ export default function Game(){
       }else setGs(newGsWithEvent);
     }else{
       const newAbandoned=[...(gs.huntAbandoned||[]),huntTi];
-      L.push(`你（追猎者）放弃追捕 ${P[huntTi].name}`);
+      L.push(`${actorName}（追猎者）放弃追捕 ${P[huntTi].name}`);
       // 放弃追捕时揭晓追猎者身份
       if(!P[0].roleRevealed){
         P[0].roleRevealed=true;
@@ -7988,7 +8163,7 @@ export default function Game(){
     if(huntTi==null||!P[huntTi]||cardIdx<0||cardIdx>=P[huntTi].hand.length)return;
     const stolenCard=P[huntTi].hand.splice(cardIdx,1)[0];
     P[0].hand.push(stolenCard);
-    L.push(`你从 ${P[huntTi].name} 的公开手牌中选择了 ${cardLogText(stolenCard)}！`);
+    L.push(`${gs._isMP?`${P[0].name} `:'你'}从 ${P[huntTi].name} 的公开手牌中选择了 ${cardLogText(stolenCard)}！`);
     // 检查是否已经选择了足够的手牌
     const selectedCount=P[0].hand.length-gs.players[0].hand.length;
     if(selectedCount<maxToTake && P[huntTi].hand.length>0){
@@ -8024,35 +8199,20 @@ export default function Game(){
 
   // 多人游戏：被追捕的真人玩家选择亮出一张手牌
   function humanRevealForMPHunt(cardIdx){
-    const card=me.hand[cardIdx];
-    if(!canRevealForHunt(card))return;
-    setDismissedHuntRevealPromptId(getHuntRevealPromptId(gs));
-    // huntTi = 被追捕者在当前视角下的 index（非0）
-    // 被追捕者将选择结果推送回规范 gs 并广播：
-    // 设置 revCard，切换到 HUNT_CONFIRM 让追猎者（currentTurn=0 视角）完成后续
-    const P=copyPlayers(gs.players);
-    const L=[...gs.log,`${me.name} 亮出 ${cardLogText(card,{alwaysShowName:true})}`];
-    const huntTi=gs.abilityData?.huntTi ?? 0;
-    const huntAttemptId=getHuntAttemptId(gs,gs.currentTurn??0,huntTi);
-    const huntRevealEvent=createHuntRevealEvent({
-      sourceIdx:gs.currentTurn??0,
-      targetIdx:huntTi,
-      card,
-      msgs:L.slice(gs.log.length),
-      attemptId:huntAttemptId,
-    });
-    const {state:newGs,queue}=buildHuntStageVisualTransaction({
-      previousState:gs,
-      state:{...gs,players:P,log:L,phase:'HUNT_CONFIRM',
-        abilityData:{...gs.abilityData,revCard:card,huntPromptId:huntAttemptId}},
-      events:[huntRevealEvent],
-      attemptId:huntAttemptId,
-      stage:'reveal',
-      barrier:'decision',
-      compileOptions:{allowTargetZero:true},
-    });
+    revealForMPHunt(me.hand[cardIdx]);
+  }
+
+  function revealForMPHunt(card,options){
+    if(isMpReplayBusy())return false;
+    const sourceGs=latestGsRef.current||gs;
+    if(getHuntRevealPromptId(sourceGs)===dismissedHuntRevealPromptId)return;
+    const transaction=buildMpHuntRevealVisualTransaction(sourceGs,card,options);
+    if(!transaction)return;
+    if(!claimMpHuntRevealConfirmation(transaction.state,completedMpHuntRevealPromptIdsRef.current))return;
+    setDismissedHuntRevealPromptId(getHuntRevealPromptId(sourceGs));
+    const {state:newGs,queue}=transaction;
     triggerSyncedAnimTransaction(queue,newGs,{
-      context:'huntReveal',barrier:'decision',msgs:L.slice(gs.log.length),beforePlayers:gs.players,beforeDiscard:gs.discard,
+      context:'huntReveal',barrier:'decision',msgs:newGs.log.slice(sourceGs.log.length),beforePlayers:sourceGs.players,beforeDiscard:sourceGs.discard,
     });
   }
 
@@ -8384,7 +8544,7 @@ export default function Game(){
     const actorIdx=gs.abilityData?.playerIndex??gs.currentTurn;
     const actor=P[actorIdx];
     if(!actor)return;
-    const actorLabel=isLocalSeatIndex(actorIdx)?'你':actor.name;
+    const actorLabel=gs._isMP?`${actor.name} `:(isLocalSeatIndex(actorIdx)?'你':actor.name);
     const continuationAbilityData={
       ...buildTargetContinuationAbilityData(gs.abilityData),
       _turnOwner:turnOwner,
@@ -8937,9 +9097,10 @@ export default function Game(){
   function confirmDiscard(){
     // 使用最新的 gs 快照（避免 React 批量更新导致闭包读到旧的 discardSelected）
     const latestGs=latestGsRef.current;
+    const baseGs=latestGs||gs;
+    if(baseGs?.gameOver||baseGs?.phase!=='DISCARD_PHASE'||(baseGs._isMP&&!isLocalCurrentTurn(baseGs))||baseGs._mpEndTurnDiscardResolved)return;
     const selected=(latestGs||gs).abilityData?.discardSelected||[];
     if(!selected.length)return;
-    const baseGs=latestGs||gs;
     const {players:P,discarded}=discardCardsFromHand(baseGs.players,0,selected);
 
     const result=resolvePostDiscardEndTurn(baseGs,{
@@ -9224,7 +9385,7 @@ export default function Game(){
     const hasVisualEvents=Array.isArray(replayState._visualEvents)&&replayState._visualEvents.length>0;
     if((replayState.gameOver&&!hasVisualEvents)||replayState.phase==='TREASURE_WIN')return false;
     const broadcastGs=hasVisualEvents?pruneConsumedVisualEvents(replayState,consumedVisualEventIdsRef.current):replayState;
-    socketRef.current.emit('mpStateSync',{roomId:roomModal.roomId,gs:derotateGs(broadcastGs,myPlayerIndexRef.current)});
+    socketRef.current.emit('mpStateSync',{roomId:roomModal.roomId,matchId:broadcastGs._mpMatchId,gs:derotateGs(broadcastGs,myPlayerIndexRef.current)});
     suppressNextBroadcastRef.current=true;
     return true;
   }
@@ -9237,6 +9398,17 @@ export default function Game(){
     try{ if((newGs?._visualEvents||[]).some(e=>e?.type==='earthquake')||newGs?.drawReveal?.card?.type==='allDiscard') console.log('[EQ-DEBUG] applyNextTurnGs: currentTurn=',newGs.currentTurn,'phase=',newGs.phase,'drawCard=',newGs?.drawReveal?.card?.name,'visualEvents=',(newGs._visualEvents||[]).map(e=>e?.type)); }catch{ /* noop */ }
     // Guard: never overwrite win/pending-win state
     if(newGs&&(newGs.phase==='PLAYER_WIN_PENDING'||newGs.phase==='TREASURE_WIN'))return setGs(p=>p?.gameOver||p?.phase==='PLAYER_WIN_PENDING'||p?.phase==='TREASURE_WIN'?p:newGs);
+    if(newGs?.gameOver&&newGs.players?.[newGs.currentTurn]?.isDead
+      &&(newGs._visualEvents||[]).some(event=>event.type===VISUAL_EVENT.GOD_GIFT_DISCARD)){
+      const replay=buildActorTurnStartReplay(newGs,{oldGs:gs,effectOldGs:gs});
+      if(replay?.queue?.length){
+        if(replay.visualLock)visualStateLocks.lock(replay.visualLock);
+        broadcastAnimTransaction(newGs,replay.queue,{context:'turnStartDraw',barrier:'terminal',
+          msgs:newGs.log.slice(gs.log.length),beforePlayers:gs.players,beforeDiscard:gs.discard});
+        submitTurnStartPresentation(replay.queue,newGs,undefined,'fatal god encounter');
+        return;
+      }
+    }
     // Animate CTH rest-draw forced cards that accumulated during startNextTurn
     if(newGs?._cthRestDraws?.length>0){
       const preTurnQ=buildTsathogguaSlimeGrantQueue(newGs);
@@ -9732,6 +9904,7 @@ export default function Game(){
     me,
     visualMe,
     currentTurnPlayer,
+    visualTurnPlayer:visualPlayers?.[visualCurrentTurn],
     effectiveHandLimit,
     isSpectating,
     softGuidePauseActive,

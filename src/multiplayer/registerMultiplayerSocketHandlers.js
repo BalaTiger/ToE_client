@@ -1,8 +1,9 @@
-import { EXPANSION_RANDOM_KEY, initGame } from '../game';
+import { EXPANSION_RANDOM_KEY, initGame, recoverDeadGodChoiceState, canResumePostDiscardEndTurn } from '../game';
 import { isLocalSeatIndex, rotateGsForViewer } from '../game/rotateState';
 import { getMultiplayerIdentityStorage } from '../hooks/useMultiplayerLobby';
 import { _getZoomCompensatedRect } from '../utils/dom';
 import { FIRST_BATTLE_DONE_KEY, safeLS } from '../utils/runtime';
+import { rememberMpHuntRevealConfirmation } from './multiplayerHuntReplayGuard';
 
 export function registerMultiplayerSocketHandlers({
   socket,
@@ -23,6 +24,8 @@ export function registerMultiplayerSocketHandlers({
   setOnlineOptionsModal,
   setRoomModal,
   leavingRoomRef,
+  pendingRoomExitRef,
+  pendingRoomRequestRef,
   setLobbyLoading,
   setLobbyRooms,
   addToast,
@@ -32,18 +35,25 @@ export function registerMultiplayerSocketHandlers({
   myPlayerIndexRef,
   setIsMultiplayer,
   isMultiplayerRef,
+  latestGsRef,
   setIsDisconnected,
   mpRoleRevealedRef,
   mpOpeningRoleRevealPendingRef,
   consumedVisualEventIdsRef,
+  completedMpHuntRevealPromptIdsRef,
+  setDismissedHuntRevealPromptId,
   mpAiTakeoverSeqRef,
   pendingMpAiTakeoverRef,
   gameEndSentRef,
   gameOverPresentationFrozenRef,
   animQueueRef,
   pendingGsRef,
+  pendingMpRawQueueRef,
+  pendingMpLatestStateRawRef,
+  recentMpAnimatedRawSignaturesRef,
   setAnimExiting,
   clearDamageAnimations,
+  resetReplayPlayback,
   setAnim,
   setGs,
   restoreVisibleLog,
@@ -56,16 +66,53 @@ export function registerMultiplayerSocketHandlers({
   discardPileRef,
   setServerAnnouncement,
   silentConnectionErrors = false,
+  isConnectionActive = () => true,
 }) {
-  socket.on('connect_error', (err) => {
-    cleanupConnection();
+  let activeMatchId = null;
+  const seenMatchIds = new Set();
+  function onCurrentSocket(event, handler) {
+    socket.on(event, (...args) => {
+      if (socketRef.current !== socket) return;
+      if (!isConnectionActive()) return;
+      handler(...args);
+    });
+  }
+
+  function clearReplayPlayback() {
+    resetReplayPlayback?.();
+    animQueueRef.current = [];
+    pendingGsRef.current = null;
+    if (pendingMpRawQueueRef) pendingMpRawQueueRef.current = [];
+    if (pendingMpLatestStateRawRef) pendingMpLatestStateRawRef.current = null;
+    if (recentMpAnimatedRawSignaturesRef) recentMpAnimatedRawSignaturesRef.current = [];
+    setAnimExiting(false);
+    clearDamageAnimations();
+    setAnim(null);
+    setRoleRevealAnim(null);
+  }
+
+  function clearMatchView() {
+    clearReplayPlayback();
+    isMultiplayerRef.current = false;
+    setIsMultiplayer(false);
+    setIsDisconnected(false);
+    if (latestGsRef) latestGsRef.current = null;
+    setGs(null);
+  }
+
+  function settleRoomRequest() {
+    if (pendingRoomRequestRef?.current?.socket === socket) pendingRoomRequestRef.current = null;
+  }
+
+  onCurrentSocket('connect_error', (err) => {
+    cleanupConnection(false);
     setMultiLoading(false);
     console.error('[multiplayer connect_error]', serverUrl, socketPath, err?.message || err);
     if (!silentConnectionErrors) setConnErrModal(true);
     socket.disconnect();
   });
 
-  socket.on('uuidAssigned', ({ uuid, identityToken }) => {
+  onCurrentSocket('uuidAssigned', ({ uuid, identityToken }) => {
     setPlayerUUID(uuid);
     playerUUIDRef.current = uuid;
     setIdentityToken(identityToken);
@@ -77,12 +124,22 @@ export function registerMultiplayerSocketHandlers({
     } catch { /* ignore */ }
   });
 
-  socket.on('userInfo', ({ username, isSpecialName, wasForceReset, waitingRoomExpired }) => {
+  onCurrentSocket('userInfo', ({ username, isSpecialName, wasForceReset, waitingRoomExpired, roomRestored, matchRestored, waitingRoomExitResult }) => {
     setPlayerUsername(username);
     setPlayerUsernameSpecial(!!isSpecialName);
     setRenameInput(username);
     cleanupConnection();
     setMultiLoading(false);
+    const pendingExit = pendingRoomExitRef?.current;
+    const confirmsPendingExit = pendingExit?.roomId
+      ? waitingRoomExitResult?.roomId === pendingExit.roomId
+      : pendingExit?.requestId && waitingRoomExitResult?.requestId === pendingExit.requestId;
+    if (pendingExit?.socket === socket && confirmsPendingExit
+      && (waitingRoomExitResult.ok || waitingRoomExitResult.reason === 'room_in_game')) {
+      pendingRoomExitRef.current = null;
+    }
+    if (leavingRoomRef.current) return;
+    if (waitingRoomExitResult) setOnlineOptionsModal(!roomRestored && !matchRestored);
     if (waitingRoomExpired) {
       setRoomModal(null);
       setOnlineOptionsModal(true);
@@ -91,46 +148,67 @@ export function registerMultiplayerSocketHandlers({
     if (wasForceReset) {
       addToast('您上次在游戏房间强制下线，已退出房间');
     }
+    if (silentConnectionErrors && !matchRestored) {
+      const hadMatch = isMultiplayerRef.current || !!latestGsRef?.current;
+      if (hadMatch) {
+        clearMatchView();
+      }
+      if (!roomRestored) setRoomModal(null);
+      setOnlineOptionsModal(!roomRestored);
+      if (!waitingRoomExpired && (hadMatch || !roomRestored)) {
+        addToast(roomRestored
+          ? '对局已结束，已返回等待房间'
+          : hadMatch ? '原对局已无法恢复，已返回联机选项' : '原房间已失效，请重新创建或加入房间');
+      }
+    }
   });
 
-  socket.on('renameSuccess', ({ username, isSpecialName }) => {
+  onCurrentSocket('renameSuccess', ({ username, isSpecialName }) => {
     setPlayerUsername(username);
     setPlayerUsernameSpecial(!!isSpecialName);
     setRenameInput(username);
   });
 
-  socket.on('randomUsernameResult', ({ username }) => {
+  onCurrentSocket('randomUsernameResult', ({ username }) => {
     setRenameInput(username);
   });
 
-  socket.on('renameError', ({ msg }) => {
+  onCurrentSocket('renameError', ({ msg }) => {
     addToast(msg);
   });
 
-  socket.on('roomCreated', ({ roomId, owner, isPrivate, players, count, max, countdown }) => {
+  onCurrentSocket('roomCreated', ({ roomId, owner, isPrivate, players, count, max, countdown, matchId, inGame }) => {
+    settleRoomRequest();
     leavingRoomRef.current = false;
     setMultiLoading(false);
     setOnlineOptionsModal(false);
     copyRoomIdToClipboard(roomId, { created: true });
-    setRoomModal({ roomId, owner, isPrivate, players, count: count || 1, max: max || 12, countdown: countdown || null });
+    setRoomModal({ roomId, owner, isPrivate, players, matchId, inGame, count: count || 1, max: max || 12, countdown: countdown || null });
   });
 
-  socket.on('roomUpdated', ({ roomId, owner, isPrivate, players, count, max, countdown }) => {
+  onCurrentSocket('roomUpdated', ({ roomId, owner, isPrivate, aiAuthorityUuid, players, count, max, countdown, matchId, inGame }) => {
     if (leavingRoomRef.current) return;
+    if (matchId && seenMatchIds.has(matchId) && matchId !== activeMatchId) return;
+    settleRoomRequest();
     setMultiLoading(false);
     setOnlineOptionsModal(false);
     setRoomModal(prev => prev
-      ? { ...prev, roomId, owner, isPrivate, players, count: count ?? prev.count, max: max ?? prev.max, countdown: countdown !== undefined ? countdown : prev.countdown }
-      : { roomId, owner, isPrivate, players, count: count || players.length, max: max || 12, countdown: countdown || null });
+      ? { ...prev, roomId, owner, isPrivate, aiAuthorityUuid, players, matchId, inGame, count: count ?? prev.count, max: max ?? prev.max, countdown: countdown !== undefined ? countdown : prev.countdown }
+      : { roomId, owner, isPrivate, aiAuthorityUuid, players, matchId, inGame, count: count || players.length, max: max || 12, countdown: countdown || null });
   });
 
-  socket.on('joinError', ({ msg }) => {
+  onCurrentSocket('joinError', ({ msg }) => {
+    settleRoomRequest();
     setMultiLoading(false);
     addToast(msg);
   });
 
-  socket.on('kickedFromRoom', ({ reason }) => {
+  onCurrentSocket('kickedFromRoom', ({ reason }) => {
     setRoomModal(null);
+    if (isMultiplayerRef.current && latestGsRef?.current?.gameOver) {
+      clearMatchView();
+      setOnlineOptionsModal(false);
+    }
     addToast(reason || '你已被踢出房间');
     if (socketRef.current) {
       socketRef.current.disconnect();
@@ -138,18 +216,27 @@ export function registerMultiplayerSocketHandlers({
     }
   });
 
-  socket.on('roomClosed', ({ reason }) => {
+  onCurrentSocket('roomClosed', ({ reason }) => {
+    if (leavingRoomRef.current) return;
     setRoomModal(null);
+    if (isMultiplayerRef.current && latestGsRef?.current?.gameOver) clearMatchView();
     setOnlineOptionsModal(true);
     addToast(reason || '房间已失效，请重新创建房间。');
   });
 
-  socket.on('lobbyRooms', ({ rooms }) => {
+  onCurrentSocket('lobbyRooms', ({ rooms }) => {
     setLobbyLoading(false);
     setLobbyRooms(rooms || []);
   });
 
-  socket.on('gameStart', ({ roomId, players, expansionPlan }) => {
+  onCurrentSocket('gameStart', ({ roomId, players, expansionPlan, matchId }) => {
+    if (leavingRoomRef.current) return;
+    if (matchId && seenMatchIds.has(matchId)) return;
+    activeMatchId = matchId || null;
+    if (matchId) seenMatchIds.add(matchId);
+    clearReplayPlayback();
+    if (latestGsRef) latestGsRef.current = null;
+    setGs(null);
     setFirstBattleStarted(true);
     safeLS.set(FIRST_BATTLE_DONE_KEY, '1');
     const myIdx = players.findIndex(p => p.uuid === playerUUIDRef.current);
@@ -157,7 +244,7 @@ export function registerMultiplayerSocketHandlers({
     myPlayerIndexRef.current = safeIdx;
     setMyPlayerIndex(safeIdx);
     const resetPlayers = players.map(p => ({ ...p, ready: false }));
-    setRoomModal(prev => prev ? { ...prev, players: resetPlayers, countdown: null } : { roomId, players: resetPlayers, count: players.length, max: 12, countdown: null, owner: null, isPrivate: true });
+    setRoomModal(prev => prev ? { ...prev, matchId, inGame: true, players: resetPlayers, countdown: null } : { roomId, matchId, inGame: true, players: resetPlayers, count: players.length, max: 12, countdown: null, owner: null, isPrivate: true });
     setIsMultiplayer(true);
     isMultiplayerRef.current = true;
     setIsDisconnected(false);
@@ -165,6 +252,11 @@ export function registerMultiplayerSocketHandlers({
     mpRoleRevealedRef.current = false;
     mpOpeningRoleRevealPendingRef.current = false;
     consumedVisualEventIdsRef.current = new Set();
+    if (completedMpHuntRevealPromptIdsRef) completedMpHuntRevealPromptIdsRef.current = new Set();
+    setDismissedHuntRevealPromptId?.(null);
+    if (pendingMpRawQueueRef) pendingMpRawQueueRef.current = [];
+    if (pendingMpLatestStateRawRef) pendingMpLatestStateRawRef.current = null;
+    if (recentMpAnimatedRawSignaturesRef) recentMpAnimatedRawSignaturesRef.current = [];
     mpAiTakeoverSeqRef.current = 0;
     pendingMpAiTakeoverRef.current = null;
     gameEndSentRef.current = false;
@@ -184,6 +276,7 @@ export function registerMultiplayerSocketHandlers({
         startNextTurn,
         mpExpansionKey,
       );
+      if (matchId) rawGs._mpMatchId = matchId;
       animQueueRef.current = [];
       pendingGsRef.current = null;
       setAnimExiting(false);
@@ -197,21 +290,28 @@ export function registerMultiplayerSocketHandlers({
       setAnim(null);
       mpOpeningRoleRevealPendingRef.current = true;
       setRoleRevealAnim({ role: rotatedGs.players[0].role, pendingGs: rotatedGs });
-      socket.emit('mpStateSync', { roomId, gs: rawGs });
+      socket.emit('mpStateSync', { roomId, ...(matchId ? { matchId } : {}), gs: rawGs });
     }
   });
 
-  socket.on('matchRestored', ({
+  onCurrentSocket('matchRestored', ({
     roomId,
     owner,
     isPrivate,
+    aiAuthorityUuid,
     players,
     count,
     max,
     playerIndex,
     gs: rawGs,
     takeoverSeq,
+    matchId,
   }) => {
+    if (leavingRoomRef.current) return;
+    if (activeMatchId && matchId !== activeMatchId) return;
+    activeMatchId = matchId || null;
+    if (matchId) seenMatchIds.add(matchId);
+    clearReplayPlayback();
     const safePlayers = Array.isArray(players) ? players : [];
     const safeIdx = Number.isInteger(playerIndex) && playerIndex >= 0 ? playerIndex : 0;
     setFirstBattleStarted(true);
@@ -220,10 +320,13 @@ export function registerMultiplayerSocketHandlers({
       roomId,
       owner,
       isPrivate: !!isPrivate,
+      aiAuthorityUuid,
       players: safePlayers,
       count: count ?? safePlayers.length,
       max: max || 12,
       countdown: null,
+      matchId,
+      inGame: true,
     });
     myPlayerIndexRef.current = safeIdx;
     setMyPlayerIndex(safeIdx);
@@ -233,38 +336,59 @@ export function registerMultiplayerSocketHandlers({
     mpRoleRevealedRef.current = true;
     mpOpeningRoleRevealPendingRef.current = false;
     mpAiTakeoverSeqRef.current = takeoverSeq || 0;
+    gameEndSentRef.current = false;
     pendingMpAiTakeoverRef.current = null;
     consumedVisualEventIdsRef.current = new Set(
       (rawGs?._visualEvents || []).map(event => event?.id).filter(Boolean),
     );
-    animQueueRef.current = [];
-    pendingGsRef.current = null;
-    setAnimExiting(false);
-    clearDamageAnimations();
-    setAnim(null);
-    setRoleRevealAnim(null);
+    if (completedMpHuntRevealPromptIdsRef) {
+      completedMpHuntRevealPromptIdsRef.current = new Set();
+      rememberMpHuntRevealConfirmation(rawGs, completedMpHuntRevealPromptIdsRef.current);
+    }
+    // The authoritative restored prompt supersedes a local speculative dismissal.
+    setDismissedHuntRevealPromptId?.(null);
     if (gameOverPresentationFrozenRef) gameOverPresentationFrozenRef.current = false;
     if (rawGs) {
       receivedGsRef.current = true;
-      const restoredGs = rotateGsForViewer(rawGs, safeIdx);
+      let restoredGs = rotateGsForViewer(rawGs, safeIdx);
+      if (matchId) restoredGs = { ...restoredGs, _mpMatchId: matchId };
+      const pendingDrawer = rawGs.phase === 'AI_GOD_CHOICE'
+        ? rawGs.abilityData?.playerIndex ?? rawGs.currentTurn
+        : rawGs.abilityData?.drawerIdx ?? rawGs.currentTurn;
+      // Only the restored human decision owner may repair an old dead-owner
+      // snapshot. Observers must not race to advance or broadcast its rules.
+      const ownsHumanDecision = pendingDrawer === safeIdx && !safePlayers[safeIdx]?.isAI;
+      const ownsAiDecision = safePlayers[pendingDrawer]?.isAI === true
+        && aiAuthorityUuid === playerUUIDRef.current;
+      if (ownsHumanDecision || ownsAiDecision) {
+        const recovered = recoverDeadGodChoiceState(restoredGs);
+        if (recovered !== restoredGs) receivedGsRef.current = false;
+        restoredGs = recovered;
+      }
+      if (rawGs.currentTurn === safeIdx && !safePlayers[safeIdx]?.isAI
+        && canResumePostDiscardEndTurn(restoredGs)) {
+        restoredGs = { ...restoredGs, _mpResumePostDiscardEndTurn: true };
+      }
       restoreVisibleLog?.(restoredGs.log || [], restoredGs);
       setGs(restoredGs);
     }
     addToast('连接已恢复，已返回当前对局');
   });
 
-  socket.on('mpStateSync', ({ gs: rawGs }) => {
+  onCurrentSocket('mpStateSync', ({ gs: rawGs, matchId }) => {
+    if (activeMatchId && matchId !== activeMatchId) return;
     processIncomingMpStateSync(rawGs);
   });
 
-  socket.on('mpAiTakeover', (payload) => {
+  onCurrentSocket('mpAiTakeover', (payload) => {
     if (!payload) return;
+    if (activeMatchId && payload.matchId !== activeMatchId) return;
     if (payload.seq && payload.seq <= mpAiTakeoverSeqRef.current) return;
     if (payload.seq) mpAiTakeoverSeqRef.current = payload.seq;
     handleMpAiTakeover(payload);
   });
 
-  socket.on('emojiReceived', ({ fromUuid, emojis }) => {
+  onCurrentSocket('emojiReceived', ({ fromUuid, emojis }) => {
     emojis.forEach((emoji, i) => {
       setTimeout(() => {
         const isSelf = fromUuid === playerUUIDRef.current;
@@ -297,16 +421,26 @@ export function registerMultiplayerSocketHandlers({
     });
   });
 
-  socket.on('heartbeatPing', () => {
+  onCurrentSocket('heartbeatPing', () => {
     if (socketRef.current) socketRef.current.emit('heartbeatPong');
   });
 
-  socket.on('serverAnnouncement', ({ announcement }) => {
+  onCurrentSocket('serverAnnouncement', ({ announcement }) => {
     setServerAnnouncement(announcement || null);
   });
 
-  socket.on('aiTakeover', ({ reason } = {}) => {
-    setIsDisconnected(true);
+  onCurrentSocket('aiTakeover', ({ reason } = {}) => {
+    // A rejected home-screen entry has no match to exit. Keep its authenticated
+    // options session visible; an existing battle still needs the explicit exit.
+    const hasMatchView = isMultiplayerRef.current || !!latestGsRef?.current;
+    cleanupConnection();
+    setMultiLoading(false);
+    if (leavingRoomRef.current) return;
+    clearReplayPlayback();
+    setConnErrModal(false);
+    setIsDisconnected(hasMatchView);
+    setOnlineOptionsModal(!hasMatchView);
+    if (!hasMatchView) setRoomModal(null);
     setIsMultiplayer(false);
     isMultiplayerRef.current = false;
     setMyPlayerIndex(0);
@@ -315,19 +449,29 @@ export function registerMultiplayerSocketHandlers({
     consumedVisualEventIdsRef.current = new Set();
     pendingMpAiTakeoverRef.current = null;
     if (reason) addToast(reason);
+    if (!hasMatchView) addToast('原座位已由 AI 继续对局，你可以创建或加入其他房间。');
   });
 
-  socket.on('disconnect', () => {
+  onCurrentSocket('disconnect', reason => {
+    cleanupConnection(reason === 'io client disconnect');
+    setMultiLoading(false);
     if (isMultiplayerRef.current) setIsDisconnected(true);
   });
 
-  socket.on('serverError', (msg) => {
+  onCurrentSocket('serverError', (msg) => {
     cleanupConnection();
     setMultiLoading(false);
     addToast(`错误：${msg}`);
   });
 
-  socket.on('connect', () => {
-    onConnected(socket);
+  onCurrentSocket('connect', () => {
+    if (onConnected(socket) === false) {
+      cleanupConnection();
+      setMultiLoading(false);
+      socketRef.current = null;
+      socket.disconnect();
+    } else {
+      leavingRoomRef.current = false;
+    }
   });
 }

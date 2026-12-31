@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { BATTLE_CAMERA_BY_EXPANSION, getBattleCamera } from './theme';
+import { BATTLE_CAMERA_BY_EXPANSION, getBattleCamera, SAILING_WAVE_MS, SAILING_WAVES, SAILING_DURATION_MS } from './theme';
 import { GLOBAL_STYLES } from '../components/GlobalStyles';
 
 vi.mock('../utils/url', () => ({ buildPublicUrl: path => path }));
@@ -28,10 +28,16 @@ describe('theme-bound exploration camera', () => {
     expect(getBattleCamera('群星呼唤')).toBe(BATTLE_CAMERA_BY_EXPANSION['群星呼唤']);
   });
 
-  it('uses stronger forward surges without vertical drift or a longer exploration phase', () => {
+  it('advances a full step on each bow wave without backing up or moving the horizon', () => {
     const sea = GLOBAL_STYLES.split('@keyframes toeDrawBackgroundSea')[1].split('@keyframes')[0];
-    expect(sea).toContain('scale(1.24)');
+    const stops = [...sea.matchAll(/([\d.]+)%\s*\{[^}]*scale\(([\d.]+)\)/g)];
+    expect(stops.map(match => Number(match[2]))).toEqual([1, 1.08, 1.16, 1.24]);
+    expect(stops).toHaveLength(SAILING_WAVES + 1);
+    stops.forEach(([, percent], i) => expect(Number(percent) * SAILING_DURATION_MS / 100).toBeCloseTo(i * SAILING_WAVE_MS, 1));
+    expect(GLOBAL_STYLES).toContain('animation-duration:2760ms');
+    expect(GLOBAL_STYLES).toContain('--toe-sailing-wave:920ms');
+    expect(GLOBAL_STYLES).toContain('--toe-sailing-waves:3');
     expect(sea).not.toMatch(/translate|rotate/);
-    expect(GLOBAL_STYLES).toContain('0.92s cubic-bezier(0.34,0,0.24,1) 3 both');
+    expect(GLOBAL_STYLES).toContain('2.76s ease-in-out both');
   });
 });

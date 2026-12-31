@@ -1,4 +1,5 @@
 import { buildPublicUrl } from '../utils/url';
+import { SAILING_DURATION_MS, SAILING_WAVE_MS, SAILING_WAVES } from '../constants/theme';
 import { INTERFACE_STYLES } from './ui/interfaceStyles';
 import { DAMAGE_LINK_ANIMATION_STYLES } from './anim/damageLinkStyles';
 import { EARTHQUAKE_ANIMATION_STYLES } from './anim/earthquakeStyles';
@@ -24,6 +25,8 @@ export const GLOBAL_STYLES = `
   [data-log-panel]{scrollbar-color:var(--toe-line,#3a2510) var(--toe-panel,#0e0904);}
   html,body{ overflow-x:hidden; }
   .toe-battle-root {
+    --toe-sailing-wave:${SAILING_WAVE_MS}ms;
+    --toe-sailing-waves:${SAILING_WAVES};
     background-color:var(--toe-bg,#0a0705);
   }
   /* Clip camera transforms before they can enlarge the board's scroll area.
@@ -62,53 +65,38 @@ export const GLOBAL_STYLES = `
     z-index:2;
   }
   .toe-battle-root.toe-draw-camera-active > .toe-battle-background::after {
-    animation:var(--toe-draw-camera-animation,toeDrawBackgroundWalk) 0.92s cubic-bezier(0.34,0,0.24,1) 3 both;
+    animation:var(--toe-draw-camera-animation,toeDrawBackgroundWalk) 2.76s ease-in-out both;
   }
+  /* One approach, alternating footfalls. Dissolve only as the card takes focus. */
   @keyframes toeDrawBackgroundWalk {
-    0% {
-      opacity:0;
-      transform:translate3d(0,0,0) scale(1);
-    }
-    12% {
-      opacity:1;
-      transform:translate3d(0,2px,0) scale(1.028);
-    }
-    42% {
-      opacity:1;
-      transform:translate3d(0,8px,0) scale(1.06);
-    }
-    58% {
-      opacity:0.88;
-      transform:translate3d(0,-4px,0) scale(1.1);
-    }
-    68% {
-      opacity:0.62;
-      transform:translate3d(0,-6px,0) scale(1.12);
-    }
-    86% {
-      opacity:0.26;
-      transform:translate3d(0,5px,0) scale(1.15);
-    }
-    100% {
-      opacity:0;
-      transform:translate3d(0,5px,0) scale(1.16);
-    }
+    0%   {opacity:0;transform:translate3d(0,0,0) scale(1)}
+    12%  {opacity:1;transform:translate3d(-2px,3px,0) scale(1.018)}
+    27%  {transform:translate3d(-3px,-2px,0) scale(1.044)}
+    42%  {transform:translate3d(2px,4px,0) scale(1.069)}
+    56%  {transform:translate3d(3px,-1px,0) scale(1.09)}
+    71%  {opacity:1;transform:translate3d(-1px,2px,0) scale(1.114)}
+    84%  {transform:translate3d(-1px,0,0) scale(1.122)}
+    100% {opacity:0;transform:translate3d(0,0,0) scale(1.125)}
   }
-  /* Advance between the near pillars. No translation: the cover-corrected
-     horizon is the fixed vanishing point throughout each forward surge. */
+  /* Peak forward speed just before the plume peaks at 36% of each wave.
+     The end and start velocities match so the boat coasts between crests. */
+  .toe-battle-root.toe-draw-camera-active[data-exploration-motion='toeDrawBackgroundSea'] > .toe-battle-background::after {
+    animation-duration:${SAILING_DURATION_MS}ms;
+    animation-timing-function:cubic-bezier(.28,.08,.475,.85);
+  }
   @keyframes toeDrawBackgroundSea {
-    0%   { opacity:0;    transform:scale(1); }
-    12%  { opacity:1;    transform:scale(1.025); }
-    42%  { opacity:1;    transform:scale(1.11); }
-    58%  { opacity:0.88; transform:scale(1.16); }
-    68%  { opacity:0.62; transform:scale(1.19); }
-    86%  { opacity:0.26; transform:scale(1.225); }
-    100% { opacity:0;    transform:scale(1.24); }
+    0%      {opacity:0;transform:scale(1)}
+    8%      {opacity:1}
+    33.333% {transform:scale(1.08)}
+    66.667% {transform:scale(1.16)}
+    82%     {opacity:1}
+    100%    {opacity:0;transform:scale(1.24)}
   }
   @media (prefers-reduced-motion: reduce) {
-    .toe-battle-root.toe-draw-camera-active[data-exploration-motion='toeDrawBackgroundSea'] > .toe-battle-background::after {
-      animation:none;
-    }
+    .toe-battle-root.toe-draw-camera-active > .toe-battle-background::after { animation:none; }
+    [data-card-reveal], [data-card-reveal] > div:first-child,
+    [data-card-flip-atmosphere] * { animation:none !important; }
+    [data-card-draw-flight], [data-card-transfer-side] { --flight-arc:0 !important; }
   }
   @keyframes scrollLeft {
     0% { transform: translateX(100%); }
@@ -117,8 +105,7 @@ export const GLOBAL_STYLES = `
   /* 信仰瞬间：邪神之力标签内 ^ 形箭头向上连续滚动 */
   @keyframes godWorshipChevron {
     0%   { transform: translateY(125%); opacity: 0; }
-    18%  { opacity: 0.9; }
-    82%  { opacity: 0.9; }
+    24%, 64% { opacity: .27; }
     100% { transform: translateY(-125%); opacity: 0; }
   }
   .god-power-chevron-layer {
@@ -130,7 +117,7 @@ export const GLOBAL_STYLES = `
     flex-direction:column;
     align-items:stretch;
     justify-content:flex-start;
-    animation:godWorshipChevron 1.05s ease-out forwards;
+    animation:godWorshipChevron .86s ease-out both;
   }
   .god-power-chevron-row {
     position:relative;
@@ -464,19 +451,30 @@ export const GLOBAL_STYLES = `
   ${APOPHIS_ANIMATION_STYLES}
   ${SNAKE_TRAP_ANIMATION_STYLES}
   ${ENDLESS_CORRIDOR_ANIMATION_STYLES}
-  /* Card flip animation */
+  /* Draw the hand up to eye level. The long edge leans with the wrist,
+     crossing edge-on at speed before the face levels out for reading. */
   @keyframes cardRise {
-    0%   { transform:translateY(90px); opacity:0; }
-    15%  { opacity:1; }
-    75%  { transform:translateY(-4px); }
-    100% { transform:translateY(0); opacity:1; }
+    0% { transform:translate(var(--pickup-x),var(--pickup-y)) scale(var(--pickup-scale)); animation-timing-function:cubic-bezier(.29,.04,.19,1); }
+    48% { transform:translate(0,-3px) scale(1.009); }
+    65%,100% { transform:translate(0,0) scale(1); }
   }
   @keyframes cardFlip {
-    0%   { transform:rotateY(0deg); }
-    25%  { transform:rotateY(480deg); }
-    55%  { transform:rotateY(840deg); }
-    80%  { transform:rotateY(1020deg); }
-    100% { transform:rotateY(1080deg); }
+    0% { transform:translateX(0) rotateX(var(--pickup-pitch)) rotateZ(var(--pickup-roll)) rotateY(-180deg); animation-timing-function:cubic-bezier(.4,.02,.72,.51); }
+    19% { transform:translateX(8%) rotateX(12deg) rotateZ(calc(var(--pickup-roll) * 1.27)) rotateY(-94deg); animation-timing-function:cubic-bezier(.18,.41,.42,1); }
+    46% { transform:translateX(0) rotateX(-3deg) rotateZ(1.6deg) rotateY(2deg); }
+    66%,100% { transform:translateX(0) rotateX(0deg) rotateZ(0deg) rotateY(0deg); }
+  }
+  @keyframes cardFlipOmen {
+    0% { transform:translateX(0) rotateX(var(--pickup-pitch)) rotateZ(var(--pickup-roll)) rotateY(-180deg); animation-timing-function:cubic-bezier(.42,.02,.75,.54); }
+    24% { transform:translateX(8%) rotateX(13deg) rotateZ(calc(var(--pickup-roll) * 1.33)) rotateY(-98deg); animation-timing-function:cubic-bezier(.23,.46,.44,1); }
+    54% { transform:translateX(0) rotateX(-3deg) rotateZ(2deg) rotateY(3deg); }
+    72%,100% { transform:translateX(0) rotateX(0deg) rotateZ(0deg) rotateY(0deg); }
+  }
+  @keyframes cardFlipGod {
+    0% { transform:translate3d(0,0,0) rotateX(var(--pickup-pitch)) rotateZ(var(--pickup-roll)) rotateY(-180deg); animation-timing-function:cubic-bezier(.35,.05,.48,.94); }
+    29% { transform:translate3d(8%,0,20px) rotateX(9deg) rotateZ(calc(var(--pickup-roll) * 1.24)) rotateY(-104deg); animation-timing-function:cubic-bezier(.38,.07,.2,1); }
+    60% { transform:translate3d(0,0,8px) rotateX(-4deg) rotateZ(2deg) rotateY(4deg); }
+    76%,100% { transform:translate3d(0,0,0) rotateX(0deg) rotateZ(0deg) rotateY(0deg); }
   }
   @keyframes burstPulse {
     0%   { transform:scale(0.2); opacity:0; }
@@ -543,61 +541,13 @@ export const GLOBAL_STYLES = `
     100%{opacity:0; transform:translateY(-825px) translateX(0px)  scaleX(1.58) scaleY(1.0)}
   }
 
-  /* Ghost faces: ride up with the smoke, appear at mid-point, vanish near top */
-  /* Each tracks the same translateX S-wave as its smoke column */
-  @keyframes ghostFace0 {
-    0%  {opacity:0; transform:translateY(0)    translateX(0px)}
-    10% {opacity:0;}
-    32% {opacity:0; transform:translateY(-350px) translateX(-14px)}
-    50% {opacity:0.70; transform:translateY(-540px) translateX(9px)}
-    72% {opacity:0.55; transform:translateY(-680px) translateX(-5px)}
-    100%{opacity:0; transform:translateY(-800px) translateX(0px)}
-  }
-  @keyframes ghostFace1 {
-    0%  {opacity:0; transform:translateY(0)    translateX(0px)}
-    12% {opacity:0;}
-    35% {opacity:0; transform:translateY(-375px) translateX(15px)}
-    52% {opacity:0.68; transform:translateY(-560px) translateX(-8px)}
-    74% {opacity:0.52; transform:translateY(-700px) translateX(5px)}
-    100%{opacity:0; transform:translateY(-840px) translateX(0px)}
-  }
-  @keyframes ghostFace2 {
-    0%  {opacity:0; transform:translateY(0)    translateX(0px)}
-    9%  {opacity:0;}
-    30% {opacity:0; transform:translateY(-320px) translateX(-12px)}
-    48% {opacity:0.72; transform:translateY(-510px) translateX(7px)}
-    70% {opacity:0.56; transform:translateY(-660px) translateX(-4px)}
-    100%{opacity:0; transform:translateY(-770px) translateX(0px)}
-  }
-  @keyframes ghostFace3 {
-    0%  {opacity:0; transform:translateY(0)    translateX(0px)}
-    13% {opacity:0;}
-    36% {opacity:0; transform:translateY(-390px) translateX(13px)}
-    54% {opacity:0.66; transform:translateY(-575px) translateX(-9px)}
-    76% {opacity:0.50; transform:translateY(-725px) translateX(6px)}
-    100%{opacity:0; transform:translateY(-875px) translateX(0px)}
-  }
-  @keyframes ghostFace4 {
-    0%  {opacity:0; transform:translateY(0)    translateX(0px)}
-    11% {opacity:0;}
-    33% {opacity:0; transform:translateY(-355px) translateX(-11px)}
-    51% {opacity:0.69; transform:translateY(-550px) translateX(8px)}
-    73% {opacity:0.53; transform:translateY(-690px) translateX(-5px)}
-    100%{opacity:0; transform:translateY(-825px) translateX(0px)}
-  }
-
-  /* ── FLOWER BLOOM — staggered scale+opacity per flower ── */
   @keyframes flowerBloom {
-    0%   {opacity:0;   transform:scale(0) rotate(0deg)}
-    40%  {opacity:1;   transform:scale(1.12) rotate(6deg)}
-    65%  {opacity:0.98;transform:scale(0.96) rotate(-2deg)}
-    80%  {opacity:0.97;transform:scale(1.04) rotate(1deg)}
-    100% {opacity:0.90;transform:scale(1.0)  rotate(0deg)}
+    0% {opacity:0;transform:scale(.55) rotate(-16deg)}
+    68% {opacity:.9}
+    100% {opacity:.8;transform:scale(1) rotate(0deg)}
   }
   @keyframes flowerFade {
-    0%  {opacity:0.90}
-    60% {opacity:0.85}
-    100%{opacity:0}
+    to {opacity:0}
   }
 
   @keyframes tentacleEmerge {
@@ -614,11 +564,8 @@ export const GLOBAL_STYLES = `
     to  {opacity:1;transform:translateX(-50%) translateY(0)}
   }
   @keyframes yourTurnFade {
-    0%  {opacity:0; transform:scale(0.88)}
-    18% {opacity:1; transform:scale(1.04)}
-    38% {opacity:1; transform:scale(1.0)}
-    75% {opacity:1; transform:scale(1.0)}
-    100%{opacity:0; transform:scale(1.05)}
+    0%, 100% { opacity: 0 }
+    16%, 68% { opacity: 1 }
   }
   @keyframes treasureAssemble {
     0%   {opacity:0; transform:translate(var(--ox),var(--oy)) scale(0.55) rotate(-8deg)}
@@ -633,28 +580,6 @@ export const GLOBAL_STYLES = `
     50%    {opacity:1;   filter:brightness(1.35)}
   }
 
-  /* God Resurrection — blood drip text effect */
-  .blood-drip-text {
-    position: relative;
-  }
-  .blood-drop {
-    position: absolute;
-    bottom: -8px;
-    width: 6px;
-    height: 12px;
-    background: linear-gradient(180deg, #8a1a1a 0%, #c01030 50%, #600000 100%);
-    border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%;
-    opacity: 0;
-    animation: bloodDripFall 2s ease-in infinite;
-    box-shadow: 0 0 8px #c0103088;
-  }
-  @keyframes bloodDripFall {
-    0%   { opacity: 0; transform: translateY(0) scale(0.5); }
-    10%  { opacity: 1; transform: translateY(5px) scale(1); }
-    60%  { opacity: 0.8; transform: translateY(35px) scale(0.9); }
-    90%  { opacity: 0.3; transform: translateY(55px) scale(0.6); }
-    100% { opacity: 0; transform: translateY(70px) scale(0.3); }
-  }
   @keyframes zhuLitCardPop {
     0% { opacity: 0.25; transform: translateX(var(--zhu-pop-x)); filter: brightness(0.8); }
     100% { opacity: 1; transform: translateX(0); filter: brightness(1); }

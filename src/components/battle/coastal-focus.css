@@ -1,0 +1,142 @@
+/* Only the surroundings lose detail. Live text, clocks and the shared 3D
+   pile plane stay independent of the ornamental layers. */
+.toe-coastal-foreground { filter: brightness(.55) saturate(.67); }
+.toe-coastal-torch > img { filter: brightness(.68) saturate(.76); }
+.toe-coastal-torch-light-position {
+  transform-origin: 50% 80%;
+  transform: scale(.74);
+  opacity: .76;
+  transition: opacity .28s, transform .4s ease-out;
+}
+.toe-coastal-torch-light-position[data-battle-focus="explore"] {
+  transform: scale(.92);
+  opacity: .94;
+}
+.toe-coastal-torch-light-position[data-battle-focus="target"] { opacity: .32; }
+.toe-coastal-torch-light-position[data-battle-focus="event"] { opacity: .48; }
+.toe-board-composition-coastal::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background: radial-gradient(ellipse at 20% 40%, #ed8a2512, transparent 16%),
+    radial-gradient(ellipse at 54% 93%, #c79a5f12, transparent 43%),
+    linear-gradient(#030506ad, transparent 26%);
+}
+.toe-battle-root[data-battle-focus="hand"] .toe-battle-background { filter: saturate(.78) brightness(.88); }
+.toe-coastal-piles { filter: saturate(.86); }
+[data-battle-focus="explore"] .toe-coastal-piles { filter: brightness(1.18); }
+.toe-coastal-log .toe-log-line:last-child { font-weight: 600; }
+.toe-coastal-drapery .toe-coastal-log-book { transition: filter .2s; }
+.toe-board-composition:has(.toe-coastal-log:is(:hover, :focus-within)) .toe-coastal-log-book {
+  filter: brightness(.96) saturate(.9);
+}
+
+.toe-coastal-roles .toe-opponent-panel::after { transition: filter .2s; }
+.toe-coastal-roles .toe-opponent-panel:not([data-current-turn="true"], [data-target-selectable="true"], :hover, :focus-within)::after {
+  filter: brightness(.56) saturate(.7);
+  mask-image: linear-gradient(#000d 4%, #000 35%, #000b 65%, #0005 95%);
+}
+.toe-opponent-panel:not([data-current-turn="true"], :hover, :focus-within) .toe-opponent-core .toe-coastal-portrait-framed {
+  background-image: none !important;
+}
+.toe-coastal-portrait-framed > img {
+  box-shadow: 0 0 0 1px #ac936a77, 0 3px 10px #000;
+  filter: brightness(1.24);
+}
+.toe-board-composition .toe-encounter-skulls { filter: saturate(.6) brightness(.9); }
+.toe-opponent-core [data-player-hand-card-id^="back-"] {
+  filter: saturate(.64) brightness(.86);
+  outline: 1px solid #b0986c38;
+  outline-offset: -1px;
+}
+.toe-opponent-panel[data-current-turn="true"] .toe-opponent-name {
+  text-shadow: 0 0 8px #ebb66880 !important;
+}
+.toe-hand-heading .toe-turn-plaque:not(:disabled)::before {
+  opacity: .68;
+  filter: saturate(.66);
+  mask-image: linear-gradient(90deg, #0005, #000 20% 80%, #0005);
+  transition: opacity .15s, filter .15s;
+}
+.toe-hand-heading .toe-turn-plaque:is(:hover, :focus-visible):not(:disabled)::before {
+  opacity: 1;
+  filter: brightness(1.22);
+}
+.toe-hand-heading .toe-turn-plaque:active:not(:disabled)::before { filter: brightness(.82); }
+.toe-hand-heading .toe-turn-icon { filter: brightness(1.2); }
+.toe-hand-card-strip [data-self-hand-card] { transition: filter .18s; }
+[data-battle-focus="hand"] [data-self-hand-card] { filter: brightness(1.14); }
+.toe-hand-card-strip [data-playable="true"] { filter: brightness(1.17); }
+.toe-hand-card-strip [data-playable="true"]:is(:hover, :focus-within) { filter: brightness(1.33); }
+[data-battle-focus="hand"] [data-playable="false"] > [data-card-face-box] {
+  filter: saturate(.47) brightness(.74) !important;
+}
+.toe-hand-card-strip [data-worship="true"]:is(:hover, :focus-within) > [data-card-face-box] {
+  outline: 1px solid #d2b16e !important;
+  box-shadow: 0 0 13px #cea9635e !important;
+}
+@media (hover: hover) {
+  .toe-hand-card-strip:has([data-worship] ~ [data-worship]) [data-worship]:not(:hover, :focus-within) [data-hand-card-hint] {
+    opacity: .74;
+  }
+}
+
+/* Place the prompt relative to the measured row, outside its layout budget.
+   Expanded seats paint above it. Timers and cancellation stay reachable. */
+.toe-target-prompt {
+  position: absolute;
+  z-index: 24;
+  top: calc(var(--toe-roles-bottom, 160px) + 28px);
+  left: calc(38.25% + 7px);
+  transform: translateX(-50%);
+  pointer-events: none;
+  width: max-content;
+  min-width: 320px;
+  max-width: 54%;
+  padding: 9px 36px;
+  box-sizing: border-box;
+  text-align: center;
+  color: #d3c8ae;
+  --prompt-scale: calc(var(--toe-coastal-scene-scale, 1) * var(--toe-mobile-screen-scale, 1));
+  font: 400 max(12px, 11px / var(--prompt-scale))/1.45 var(--toe-coastal-panel-font);
+  background: linear-gradient(90deg, transparent, #0b1211f7 12% 88%, transparent);
+  text-shadow: 0 1px 3px #000;
+  animation: animFadeIn .18s ease-out;
+}
+.toe-target-prompt strong { color: #ffebc2; font-weight: 500; font-size: max(16px, 14px / var(--prompt-scale)); letter-spacing: 1.5px; }
+.toe-target-prompt div { margin-top: 4px; }
+.toe-target-prompt span { color: #ecc77e; margin-right: 10px; }
+.toe-board-composition:has(.toe-target-prompt) .toe-phase-bar:not([data-phase-warning="true"]) { visibility: hidden; }
+[data-battle-focus="target"] .toe-battle-background { filter: brightness(.44); }
+[data-battle-focus="target"] :is(.toe-coastal-foreground, .toe-coastal-torch, .toe-coastal-piles) {
+  opacity: .46;
+}
+[data-battle-focus="target"] :is(.toe-hand-card-strip, .toe-coastal-counts, .toe-coastal-drapery) { opacity: .54; }
+[data-battle-focus="target"] .toe-coastal-log { opacity: .84; }
+[data-battle-focus="target"] .toe-coastal-roles [data-pid]:has([data-target-selectable="false"]),
+[data-battle-focus="target"] .toe-coastal-self:has([data-target-selectable="false"]) { opacity: .55; }
+[data-battle-focus="target"] .toe-coastal-roles [data-pid]:has([data-target-selectable="true"]) { filter: brightness(1.24); }
+[data-battle-focus="target"] .toe-coastal-self:has([data-target-selectable="true"]) { filter: brightness(1.22); }
+[data-battle-focus="target"] .toe-opponent-panel[data-target-selectable="true"]:not(:hover, :focus-within) {
+  outline: none;
+  box-shadow: none;
+}
+.toe-coastal-roles [data-target-selectable="true"] :is(.toe-opponent-core, .toe-opponent-compact-core) {
+  background: radial-gradient(ellipse at 50% 100%, #39594b68, transparent 76%);
+}
+.toe-coastal-roles [data-target-selectable="true"] :is(.toe-opponent-core, .toe-opponent-compact-core)::before {
+  content: "";
+  position: absolute;
+  inset: auto 4% 1.5%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #9dd7bb 18% 82%, transparent);
+}
+.toe-coastal-roles [data-target-selectable="true"] [data-player-hand-card-id^="back-"] {
+  filter: brightness(1.3) saturate(.88);
+}
+.toe-coastal-roles .toe-target-marker { width: 18px; height: auto; bottom: -21px; filter: brightness(1.2); }
+@media (prefers-reduced-motion: reduce) {
+  .toe-coastal-torch-light-position, .toe-hand-card-strip [data-self-hand-card] { transition: none; }
+}

@@ -10,10 +10,10 @@ const PIPS = {
 };
 
 // The physical die is shared art; exact pips remain deterministic for every roll.
-export function DiceFace({ value, size = 88 }) {
+export function DiceFace({ value, size = 88, surface = false }) {
   const pips = PIPS[value] || [];
   return (
-    <svg width={size} height={size} viewBox="0 0 100 100" role="img" aria-label={`骰子 ${value} 点`} data-dice-value={value} style={{ display: 'block', overflow: 'visible' }}>
+    <svg width={size} height={size} viewBox={surface ? '7 13 84 81' : '0 0 100 100'} role="img" aria-label={`骰子 ${value} 点`} data-dice-value={value} style={{ display: 'block', overflow: 'visible' }}>
       <image href={buildPublicUrl('/img/ui/coastal/die-resin.webp')} width="100" height="100" preserveAspectRatio="xMidYMid meet" />
       <g transform="translate(-1 3)">
       {pips.map(([cx, cy], index) => (

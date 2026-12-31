@@ -189,85 +189,28 @@ function BewitchEyeOverlay({active,cx,cy}){
   );
 }
 
-// ── SanMistOverlay: DOM-measured targeting ──────────────────────
-// SanMistOverlay accepts pre-measured positions from parent useEffect
-// (same timing pattern as SKILL_HUNT / SKILL_BEWITCH — avoids grid-layout race)
-function SanMistOverlay({targets}){
-  if(!targets||!targets.length)return null;
-  return(
-    <div style={{position:'fixed',inset:0,pointerEvents:'none',zIndex:490,overflow:'hidden'}}>
-      {targets.map(({pi,cx,cy,startX,startY,animKey},boltIdx)=>{
-        const txPx=cx-startX;
-        const tyPx=cy-startY;
-        const delay=(boltIdx*0.07).toFixed(2)+'s';
-        const hitDelay=(boltIdx*0.07+0.46).toFixed(2)+'s';
-        return(
-          <React.Fragment key={animKey||pi}>
-            <div style={{
-              position:'absolute',left:startX,top:startY,
-              width:100,height:90,marginLeft:-50,marginTop:-45,
-              background:'radial-gradient(ellipse at 50% 50%,rgba(185,163,212,0.9) 0%,rgba(122,95,155,0.72) 36%,rgba(72,54,97,0.48) 65%,transparent 100%)',
-              filter:'blur(6px)',
-              '--tx':`${txPx}px`,'--ty':`${tyPx}px`,
-              animation:`sanMistBolt 0.52s cubic-bezier(0.10,0,0.35,1) ${delay} both, sanMistMorph 0.45s ease-in-out ${delay} both`,
-              zIndex:492,
-            }}/>
-            <div style={{
-              position:'absolute',left:startX,top:startY,
-              width:90,height:80,marginLeft:-45,marginTop:-40,
-              background:'radial-gradient(ellipse at 50% 50%,rgba(159,130,183,0.45) 0%,rgba(98,74,125,0.28) 50%,transparent 80%)',
-              filter:'blur(10px)',
-              '--tx':`${txPx}px`,'--ty':`${tyPx}px`,
-              animation:`sanMistBolt 0.52s cubic-bezier(0.10,0,0.35,1) calc(${delay} + 0.06s) both`,
-              zIndex:491,
-            }}/>
-            <div style={{
-              position:'absolute',left:startX,top:startY,
-              width:80,height:70,marginLeft:-40,marginTop:-35,
-              background:'radial-gradient(ellipse at 50% 50%,rgba(138,115,161,0.26) 0%,rgba(89,67,112,0.15) 50%,transparent 80%)',
-              filter:'blur(14px)',
-              '--tx':`${txPx}px`,'--ty':`${tyPx}px`,
-              animation:`sanMistBolt 0.52s cubic-bezier(0.10,0,0.35,1) calc(${delay} + 0.12s) both`,
-              zIndex:490,
-            }}/>
-            <div style={{
-              position:'absolute',left:startX,top:startY,
-              width:150,height:130,marginLeft:-75,marginTop:-65,
-              background:'radial-gradient(circle,rgba(147,121,171,0.16) 0%,transparent 70%)',
-              filter:'blur(18px)',
-              '--tx':`${txPx}px`,'--ty':`${tyPx}px`,
-              animation:`sanMistBolt 0.56s cubic-bezier(0.12,0,0.38,1) calc(${delay} + 0.08s) both`,
-              zIndex:489,
-            }}/>
-            <div style={{
-              position:'absolute',left:cx,top:cy,
-              width:180,height:180,marginLeft:-90,marginTop:-90,
-              borderRadius:'50%',
-              background:'radial-gradient(circle,rgba(200,181,218,0.75) 0%,rgba(121,95,148,0.5) 32%,transparent 68%)',
-              filter:'blur(12px)',
-              animation:`sanMistImpact 0.30s ease-out ${hitDelay} both`,
-              zIndex:493,
-            }}/>
-            <div style={{
-              position:'absolute',left:cx,top:cy,
-              width:20,height:20,marginLeft:-10,marginTop:-10,
-              borderRadius:'50%',
-              border:'3px solid rgba(192,170,209,0.8)',
-              boxShadow:'0 0 12px rgba(148,120,174,0.45), inset 0 0 8px rgba(148,120,174,0.35)',
-              animation:`sanMistShockwave 0.38s ease-out ${hitDelay} both`,
-              zIndex:494,
-            }}/>
-            <div style={{
-              position:'absolute',left:cx,top:cy,
-              width:20,height:20,marginLeft:-10,marginTop:-10,
-              borderRadius:'50%',
-              border:'2px solid rgba(172,144,192,0.5)',
-              animation:`sanMistShockwave 0.42s ease-out calc(${hitDelay} + 0.06s) both`,
-              zIndex:493,
-            }}/>
-          </React.Fragment>
-        );
-      })}
+// SAN loss closes in on the affected portrait, including the local seat.
+function SanMistOverlay({ targets }) {
+  if (!targets?.length) return null;
+  return (
+    <div data-stat-effect="san" style={{ position:'fixed', inset:0, pointerEvents:'none', zIndex:490, overflow:'hidden' }}>
+      {targets.map(({ pi, cx, cy, size=90, impactMs=460, animKey }) => (
+        <div key={animKey||pi} style={{
+          position:'absolute', left:cx-size/2, top:cy-size/2, width:size, height:size,
+        }}>
+          <div style={{
+            position:'absolute', inset:0, borderRadius:'50%',
+            background:'radial-gradient(circle,transparent 21%,#5741908a 33%,#a28bc687 44%,#bce4ed96 48%,#66519c38 54%,transparent 69%)',
+            animation:`sanMistGather ${impactMs}ms ease-in both, sanMistRelease 470ms ease-out ${impactMs}ms forwards`,
+          }}/>
+          <div style={{
+            position:'absolute', inset:0, borderRadius:'50%',
+            background:'conic-gradient(from 35deg,#adfafc,transparent 23%,#c5a4ff 44%,#fbe2ff 53%,transparent 71%,#adfafc)',
+            maskImage:'radial-gradient(circle,transparent 36%,#000 40% 41%,transparent 45%,#000a 50%,transparent 55%)',
+            animation:`sanEcho 380ms ease-out ${impactMs}ms both`,
+          }}/>
+        </div>
+      ))}
     </div>
   );
 }

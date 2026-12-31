@@ -9,8 +9,8 @@ const ANIMATION_AUDIO_DELAY = {
 };
 const CARD_FLIP_TRAVEL_MS = 650;
 const CARD_FLIP_POSITIVE_CHIME_DELAY_MS = 640;
-const CARD_FLIP_NEGATIVE_BURST_DELAY_MS = 1150;
-const CARD_FLIP_GOD_HIGHLIGHT_DELAY_MS = 1260;
+const CARD_FLIP_NEGATIVE_BURST_DELAY_MS = 650;
+const CARD_FLIP_GOD_HIGHLIGHT_DELAY_MS = 860;
 const VOLCANO_ANIMATION_DURATION_MS = 2500;
 const SINGLE_CARD_MOVE_TYPES = new Set([
   'BURY_TO_DECK',
@@ -161,8 +161,14 @@ export function useAnimationAudioEffects({
     return undefined;
   }, [anim, playRopeSound]);
 
+  // A continuous income flight can span more than one queue step.
+  const incomeFlight = anim?.incomeFlight;
   useEffect(() => {
-    if (!anim) return undefined;
+    if (incomeFlight) playOneCardShiftSound?.();
+  }, [incomeFlight, playOneCardShiftSound]);
+
+  useEffect(() => {
+    if (!anim || anim.incomeFlight) return undefined;
     if (anim.type === 'DISCARD') {
       if (getDiscardMoveCount(anim) > 1) playMultiCardShiftSound?.();
       else playOneCardShiftSound?.();

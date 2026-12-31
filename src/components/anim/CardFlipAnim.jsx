@@ -5,9 +5,9 @@ import { CardBackLayer } from '../cards/AnimatedCardBack';
 import { CardFaceImage } from '../cards';
 import { getZoneCardPolarity } from '../../game/coreUtils';
 import { shouldHideBlindZoneIdentity } from '../../game/blindZoneDecision';
-import { captureDecisionCardAnchors, captureRevealCardAnchor, getCardRevealMetrics, getPileCardAnchor, getPlayerHandCardAnchor, getRevealCardAnchor } from '../../utils/dom';
+import { captureDecisionCardAnchors, captureRevealCardAnchor, getCardRevealMetrics, getPileCardAnchor, getPlayerHandCardAnchor } from '../../utils/dom';
 import { useWindowSize } from '../../hooks/useWindowSize';
-import { getCardFlightStyle } from './cardSizing';
+import { getCardFlightStyle, getDrawPickupAnchor } from './cardSizing';
 import { SMOKE_COLS, FLOWER_CONFIGS } from './data';
 import { getCardFlipGlowColor, getInspectionCardPolarity, petalPath } from './utils';
 import { GodHighlightBurst } from './GodHighlightBurst';
@@ -56,8 +56,8 @@ function FlowerBloom(){
             width:size, height:size,
             opacity:0,
             transformOrigin:'center center',
-            animation:`flowerBloom ${bloomDur}s cubic-bezier(0.34,1.56,0.64,1) ${delay}s both,
-                       flowerFade  ${fadeDur}s ease-in ${delay+bloomDur+holdDur}s both`,
+            animation:`flowerBloom ${bloomDur}s ease-out ${delay}s both,
+                       flowerFade  ${fadeDur}s ease-in ${delay+bloomDur+holdDur}s forwards`,
             pointerEvents:'none',
           }}>
             <FlowerSVG petals={petals} hue={hue} variant={variant} size={size}/>
@@ -103,56 +103,66 @@ function BlindFishScotoma({top}){
   );
 }
 
-const revealsDrawFace = (card, targetPid) => (targetPid ?? 0) === 0 && !card?.effect && !card?.hiddenDraw && !card?._back;
+// The back stays visible until the drawer has the card. The reading pose
+// starts with this exact size, angle and perspective in the overlay layer.
+const DRAW_PERSPECTIVE = 4;
 
-export function CardDrawFlight({card,targetPid,from,to,expansionKey='地神的潜影'}){
-  const revealFace=revealsDrawFace(card,targetPid);
-  const hideIdentity=shouldHideBlindZoneIdentity(card,(targetPid??0)===0);
-  // Leave a little pitch for the following spin/rise reveal to finish.
-  const flight=getCardFlightStyle(from,{...to,tilt:18},0,'endpoints');
-  return <div data-card-draw-flight={revealFace?'reveal-front':'back'} style={{
+export function CardDrawFlight({card,from,to,backStyle,expansionKey='地神的潜影'}){
+  const flight=getCardFlightStyle(from,to,0,'endpoints');
+  return <div data-card-draw-flight="back" style={{
     ...flight,position:'absolute',borderRadius:4,
-    '--dest-x':`${to.x-flight.width/2}px`,'--dest-y':`${to.y-flight.height/2}px`,
-    '--src-x':`${from.x-flight.width/2}px`,'--src-y':`${from.y-flight.height/2}px`,
-    animation:'cardTravelToPlayer 0.65s cubic-bezier(0.3,0,0.2,1) forwards',
+    '--flight-perspective':`${flight.width * DRAW_PERSPECTIVE}px`,
+    left:from.x-flight.width/2,top:from.y-flight.height/2,
+    background:'#100c08',boxShadow:'0 4px 18px #000b',
+    animation:'cardTravelToPlayer 0.65s cubic-bezier(.3,.03,.35,1) forwards',
   }}>
-    {revealFace?<div data-card-draw-turn style={{
-      position:'absolute',inset:0,transformStyle:'preserve-3d',
-      animation:'cardDrawTurn 0.65s linear forwards',
-    }}>
-      <div data-card-flight-side="back" style={{position:'absolute',inset:0,backfaceVisibility:'hidden',transform:'rotateX(180deg)',borderRadius:4,overflow:'hidden',background:'#100c08',boxShadow:'0 4px 18px #000b'}}>
-        <CardBackLayer expansionKey={expansionKey} card={card}/>
-      </div>
-      <div data-card-flight-side="front" style={{position:'absolute',inset:0,backfaceVisibility:'hidden',borderRadius:4,overflow:'hidden',background:'#100c08',boxShadow:'0 4px 18px #000b'}}>
-        <CardFaceImage card={card} godLevel={1} width={flight.width} style={{borderRadius:4,boxShadow:'none'}}/>
-        {hideIdentity&&<BlindFishScotoma top={Math.round(flight.height*54/590)}/>}
-      </div>
-    </div>:<CardBackLayer expansionKey={expansionKey} card={card}/>}
+    <CardBackLayer expansionKey={expansionKey} card={card} animated={false} style={backStyle}/>
   </div>;
 }
 
-function CardFlipAnim({card,triggerName,targetPid,exiting,skipTravel=false,travelOnly=false,guessCorrect,expansionKey='地神的潜影',sourcePile='deck',settled=false,preserveOnExit=false,showBackdrop=true,decisionKind,earlyActions=false,children}){
+// CSS freezes with the board. Count only active playback time so resuming
+// cannot skip the pickup or put choices over a still face-down card.
+function useRevealDelay(enabled, paused, delay, complete){
+  const remaining=React.useRef(delay);
+  React.useEffect(()=>{
+    if(!enabled||paused)return;
+    const start=performance.now();
+    const timer=setTimeout(()=>complete(true),remaining.current);
+    return()=>{
+      clearTimeout(timer);
+      remaining.current=Math.max(0,remaining.current-(performance.now()-start));
+    };
+  },[enabled,paused,complete]);
+}
+
+function CardFlipAnim({card,triggerName,targetPid,exiting,skipTravel=false,travelOnly=false,guessCorrect,expansionKey='地神的潜影',sourcePile='deck',settled=false,preserveOnExit=false,showBackdrop=true,decisionKind,earlyActions=false,paused=false,children}){
   const [traveled,setTraveled]=React.useState(skipTravel||settled);
   const [earlyActionsReady,setEarlyActionsReady]=React.useState(false);
   const viewport=useWindowSize();
   const revealRef=React.useRef(null);
+  // Hovering the hand or mounting the full-screen overlay changes its DOM
+  // bounds. Keep both halves of the motion on the same sampled anchor.
+  const {x:centerX,y:centerY,width:flipW,height:flipH,scale:cardScale}=getCardRevealMetrics(viewport.w,viewport.h);
+  const destination=React.useMemo(()=>{
+    if(!card||skipTravel||settled)return null;
+    const hand=getPlayerHandCardAnchor(targetPid??0,card);
+    return travelOnly ? hand : getDrawPickupAnchor(hand,viewport,flipW,(targetPid??0)===0);
+  },[card,targetPid,skipTravel,settled,travelOnly,viewport,flipW]);
+  // Moving to the overlay remounts the back. Hold the top card's frame so
+  // the animated texture never flashes its static fallback at the seam.
+  const backStyle=React.useMemo(()=>{
+    if(skipTravel||settled||sourcePile!=='deck'||card?.effect||card?.isBlackGoatYoung||card?.isTsathogguaSlime)return;
+    const frame=globalThis.document?.querySelector?.('[data-deck-pile] [data-pile-card-top] [data-card-back] img')?.currentSrc;
+    if(frame)return {backgroundImage:`url(${JSON.stringify(frame)})`};
+  },[card,sourcePile,skipTravel,settled]);
   React.useLayoutEffect(()=>{
     const element=revealRef.current;
     // Capture before React removes the face, including automatic AI reveals.
     // Keep each card's last frame across intervening inspections/effects.
     return()=>captureRevealCardAnchor(element,card);
   },[card,traveled,settled,viewport.w,viewport.h]);
-  React.useEffect(()=>{
-    if(settled)return undefined;
-    if(skipTravel){setTraveled(true);return undefined;}
-    const t=setTimeout(()=>setTraveled(true),650);
-    return()=>clearTimeout(t);
-  },[skipTravel,settled]);
-  React.useEffect(()=>{
-    if(!earlyActions||settled||!traveled||travelOnly)return undefined;
-    const t=setTimeout(()=>setEarlyActionsReady(true),850);
-    return()=>clearTimeout(t);
-  },[earlyActions,settled,traveled,travelOnly]);
+  useRevealDelay(!settled&&!skipTravel&&!traveled,paused,650,setTraveled);
+  useRevealDelay(earlyActions&&!settled&&(traveled||skipTravel)&&!travelOnly&&!earlyActionsReady,paused,510,setEarlyActionsReady);
   const actionsVisible=!!children&&(!earlyActions||settled||earlyActionsReady);
   React.useLayoutEffect(()=>{
     if((settled||actionsVisible)&&decisionKind)captureDecisionCardAnchors();
@@ -170,7 +180,7 @@ function CardFlipAnim({card,triggerName,targetPid,exiting,skipTravel=false,trave
   const isEvil=cardPolarity==='negative';
   const isNeutralCard=cardPolarity==='neutral';
   const showAtmosphereEffects=!settled;
-  const {x:centerX,y:centerY,width:flipW,height:flipH,scale:cardScale}=getCardRevealMetrics(viewport.w,viewport.h);
+  const revealMotion=card.isGod?'cardFlipGod':isEvil?'cardFlipOmen':'cardFlip';
   const px=value=>Math.round(value*cardScale);
   // Keep every atmosphere effect anchored to the card rather than the viewport.
   // The unscaled frame is enlarged around the card, then scales with cardScale.
@@ -200,17 +210,15 @@ function CardFlipAnim({card,triggerName,targetPid,exiting,skipTravel=false,trave
       :{x:window.innerWidth*0.94-35,y:window.innerHeight*0.08}
     );
   };
-  const src=getSourceCenter();
-  const dest=travelOnly ? getPlayerHandCardAnchor(targetPid??0,card) : getRevealCardAnchor();
-
-  if(!traveled&&!settled) return(
+  if(!traveled&&!skipTravel&&!settled) return(
     <div style={{position:'fixed',inset:0,zIndex:999,background:'rgba(4,4,2,0)',pointerEvents:'none'}}>
-      <CardDrawFlight card={card} targetPid={targetPid} from={src} to={dest} expansionKey={expansionKey}/>
+      <CardDrawFlight card={card} from={getSourceCenter()} to={destination} backStyle={backStyle} expansionKey={expansionKey}/>
     </div>
   );
 
   // 暗抽直接落入手牌，不展示中央翻牌阶段。
   if(travelOnly)return null;
+  const pickup=destination;
 
   const spirits=!showAtmosphereEffects||card.isGod
     ?[]
@@ -222,7 +230,7 @@ function CardFlipAnim({card,triggerName,targetPid,exiting,skipTravel=false,trave
         borderRadius:'44% 56% 40% 60% / 8% 14% 86% 92%',
         background:'linear-gradient(180deg,rgba(200,100,255,0) 0%,rgba(170,45,240,0.68) 18%,rgba(125,18,195,0.90) 45%,rgba(85,5,145,0.80) 70%,rgba(48,1,88,0.58) 88%,rgba(20,0,45,0) 100%)',
         filter:'blur(8px)',opacity:0,
-        animation:`smokeRise${i} 1.4s cubic-bezier(0.15,0,0.45,1) ${1.2+col.d1}s both`,
+        animation:`smokeRise${i} 1.4s cubic-bezier(0.15,0,0.45,1) ${.65+col.d1}s both`,
         transformOrigin:'50% 100%',
       }}/>,
       <div key={`${i}b`} style={{
@@ -231,37 +239,9 @@ function CardFlipAnim({card,triggerName,targetPid,exiting,skipTravel=false,trave
         borderRadius:'50%/8% 8% 92% 92%',
         background:'linear-gradient(180deg,rgba(165,65,255,0) 0%,rgba(130,22,215,0.28) 28%,rgba(92,7,168,0.40) 52%,rgba(58,2,115,0.30) 76%,rgba(22,0,52,0) 100%)',
         filter:'blur(20px)',opacity:0,
-        animation:`smokeRise${i} 1.4s cubic-bezier(0.15,0,0.45,1) ${1.2+col.d2}s both`,
+        animation:`smokeRise${i} 1.4s cubic-bezier(0.15,0,0.45,1) ${.65+col.d2}s both`,
         transformOrigin:'50% 100%',
       }}/>,
-      <div key={`${i}c`} style={{
-        position:'absolute',left:col.x,bottom:'4%',
-        width:36,height:36,marginLeft:-9,
-        opacity:0,
-        animation:`ghostFace${i} 1.4s ease-out ${1.2+col.d1}s both`,
-        pointerEvents:'none',
-      }}>
-        <svg viewBox="0 0 36 36" width="36" height="36" style={{overflow:'visible'}}>
-          <ellipse cx="18" cy="14" rx="11" ry="13"
-            fill="rgba(210,140,255,0.72)"
-            style={{filter:'blur(1px)'}}/>
-          <ellipse cx="13" cy="11" rx="3.5" ry="4.5"
-            fill="rgba(15,2,30,0.90)"/>
-          <ellipse cx="23" cy="11" rx="3.5" ry="4.5"
-            fill="rgba(15,2,30,0.90)"/>
-          <ellipse cx="13" cy="11" rx="1.5" ry="2"
-            fill="rgba(180,80,255,0.85)"/>
-          <ellipse cx="23" cy="11" rx="1.5" ry="2"
-            fill="rgba(180,80,255,0.85)"/>
-          <ellipse cx="18" cy="20" rx="4" ry="3"
-            fill="rgba(10,1,20,0.92)"/>
-          <path d="M 7,24 Q 10,30 14,27 Q 18,32 22,27 Q 26,30 29,24"
-            fill="rgba(185,110,255,0.55)" style={{filter:'blur(1.5px)'}}/>
-          <ellipse cx="18" cy="15" rx="14" ry="16"
-            fill="none" stroke="rgba(200,120,255,0.35)" strokeWidth="3"
-            style={{filter:'blur(2px)'}}/>
-        </svg>
-      </div>
     ])
     :[...'✦✦✦✦'].map((_,i)=>(
       <div key={i} style={{
@@ -282,12 +262,15 @@ function CardFlipAnim({card,triggerName,targetPid,exiting,skipTravel=false,trave
       onKeyDownCapture={decisionKind?captureDecisionCardAnchors:undefined}
       style={{
       position:'fixed',inset:0,zIndex:999,
-      background:!showBackdrop?'transparent':isEvil?'rgba(8,2,14,0.93)':'rgba(4,4,2,0.91)',
-      transition:'background-color 0.18s ease-out',
+      background:'transparent',
       display:'flex',alignItems:'center',justifyContent:'center',
-      animation:exiting&&!preserveOnExit?'animFadeOut 0.18s ease-in forwards':settled?'none':'animFadeIn 0.12s ease-out forwards',
+      animation:exiting&&!preserveOnExit?'animFadeOut 0.18s ease-in forwards':'none',
       overflow:'clip',
     }}>
+      {showBackdrop&&<div aria-hidden="true" style={{
+        position:'absolute',inset:0,background:isEvil?'rgba(8,4,14,.84)':'rgba(4,6,5,.8)',
+        animation:settled?'none':'animFadeIn .24s ease-out both',
+      }}/>}
       {showAtmosphereEffects&&(
         <div style={{
           position:'absolute',left:centerX-px(320)/2,top:centerY-px(320)/2,width:px(320),height:px(320),borderRadius:'50%',
@@ -296,13 +279,13 @@ function CardFlipAnim({card,triggerName,targetPid,exiting,skipTravel=false,trave
             :isEvil
             ?'radial-gradient(circle,#7010aa44 0%,#3a0060 40%,transparent 70%)'
             :'radial-gradient(circle,#e8c87a33 0%,#c8a96e22 40%,transparent 70%)',
-          animation:'burstPulse 1.0s ease-out 1.15s both',
+          animation:'burstPulse 1.0s ease-out .62s both',
           pointerEvents:'none',
         }}/>
       )}
 
       {showAtmosphereEffects&&cardPolarity==='positive'&&(
-        <div style={atmosphereFrameStyle}>
+        <div style={{...atmosphereFrameStyle,opacity:.42,filter:'saturate(.42)'}}>
           <FlowerBloom/>
         </div>
       )}
@@ -333,7 +316,7 @@ function CardFlipAnim({card,triggerName,targetPid,exiting,skipTravel=false,trave
         </div>
       )}
 
-      <div data-card-flip-atmosphere={cardPolarity} style={atmosphereFrameStyle}>{spirits}</div>
+      <div data-card-flip-atmosphere={cardPolarity} style={{...atmosphereFrameStyle,opacity:.52,filter:'saturate(.48)'}}>{spirits}</div>
 
       {displayTriggerName&&!children&&(
         <div style={{
@@ -354,17 +337,22 @@ function CardFlipAnim({card,triggerName,targetPid,exiting,skipTravel=false,trave
           position:'absolute',left:centerX-flipW/2,top:centerY-flipH/2,
           width:flipW,
           height:flipH,
-          animation:settled?'none':'cardRise 1.2s cubic-bezier(0.15,0,0.35,1) forwards',
+          '--pickup-x':`${pickup ? pickup.x-centerX : 0}px`,
+          '--pickup-y':`${pickup ? pickup.y-centerY : 18}px`,
+          '--pickup-scale':pickup ? pickup.width/flipW : .96,
+          '--pickup-pitch':`${pickup?.tilt ?? 8}deg`,
+          '--pickup-roll':`${pickup?.rotation ?? -7}deg`,
+          animation:settled?'none':'cardRise 1.2s both',
           transform:settled?'translateY(0)':undefined,
-          perspective:700,
+          perspective:flipW*DRAW_PERSPECTIVE,
           overflow:'visible',
         }}
       >
         <div style={{
           width:flipW,height:flipH,position:'relative',
           transformStyle:'preserve-3d',
-          animation:settled?'none':'cardFlip 1.2s cubic-bezier(0.2,0,0.3,1) forwards',
-          transform:settled?'rotateY(1080deg)':undefined,
+          animation:settled?'none':`${revealMotion} 1.2s both`,
+          transform:settled?'rotateY(0deg)':undefined,
         }}>
           <div style={{
             position:'absolute',inset:0,backfaceVisibility:'hidden',transform:'rotateY(180deg)',
@@ -374,13 +362,13 @@ function CardFlipAnim({card,triggerName,targetPid,exiting,skipTravel=false,trave
             boxShadow:'0 0 20px #0a0600',
             overflow:'hidden',
           }}>
-            <CardBackLayer expansionKey={expansionKey} card={card}/>
+            <CardBackLayer expansionKey={expansionKey} card={card} animated={false} style={backStyle}/>
           </div>
           {!hideZoneIdentity?(
             <div style={{
               position:'absolute',inset:0,backfaceVisibility:'hidden',
               borderRadius:5,
-              boxShadow:(isNeutralCard)?'0 0 18px rgba(120,136,155,0.22)':`0 0 30px ${primaryGlow}88, 0 0 60px ${isEvil?'#6010aa':'#c8a96e'}44`,
+              boxShadow:(isNeutralCard)?'0 0 18px rgba(120,136,155,0.22)':`0 10px 28px #000a, 0 0 28px ${primaryGlow}55`,
             }}>
               <CardFaceImage card={card} godLevel={1} width={flipW} style={{borderRadius:5,boxShadow:'none'}}/>
             </div>
@@ -398,7 +386,7 @@ function CardFlipAnim({card,triggerName,targetPid,exiting,skipTravel=false,trave
         {!settled&&card?.isGod&&(
           <GodHighlightBurst
             godKey={card.godKey}
-            delayMs={1260}
+            delayMs={860}
             durationMs={1320}
             intensity={0.92}
             style={{inset:0,zIndex:4}}

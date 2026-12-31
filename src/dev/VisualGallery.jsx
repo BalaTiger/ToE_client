@@ -11,18 +11,22 @@ import { DiscardOverlay } from '../components/board';
 import { OnlineOptionsDialog } from '../components/start/OnlineOptionsDialog';
 import { GameResultScreen } from '../components/result/GameResultScreen';
 import { GodResurrectionAnim, TreasureMapAnim, RoleRevealAnim } from '../components/anim/WinAnims';
-import { DiceRollAnim } from '../components/anim/GenericAnimOverlay';
+import { GameLayerPortal } from '../ui/GameLayerPortal';
 import { CardTransferOverlay } from '../components/anim/MoveOverlays';
 import { CardDrawFlight } from '../components/anim/CardFlipAnim';
 import { GlobalAnimLayer } from '../components/anim/GlobalAnimLayer';
-import { GuillotineAnim, PetrifyAnim } from '../components/anim/DamageEffects';
+import { GuillotineAnim, KnifeEffect, PetrifyAnim } from '../components/anim/DamageEffects';
+import { SanMistOverlay } from '../components/anim/SkillOverlays';
 import { FIXED_ZONE_CARD_VARIANTS_BY_KEY, GOD_DEFS, INSPECTION_DECK, createBlackGoatYoungCard, createTsathogguaSlimeCard } from '../constants/card';
-import { getBattleTheme, getBattleBackgroundImage } from '../constants/theme';
+import { getBattleTheme, getBattleBackgroundImage, SAILING_DURATION_MS } from '../constants/theme';
 import { RINFO } from '../game/setup';
 import { buildPhaseUiState } from '../game/phaseUi';
 import { TUTORIAL_FLOW, getTutorialStep } from '../game/tutorialScenario';
 import { useBattleResponsiveLayout } from '../hooks/useBattleResponsiveLayout';
 import { useDamageAnimationEffects } from '../hooks/useDamageAnimationEffects';
+import { useGlobalShakeEffects } from '../hooks/useGlobalShakeEffects';
+import { impactTime } from '../components/anim/panelImpact';
+import { applyStatAnimationImpact } from '../game/statEvents';
 import { buildPublicUrl } from '../utils/url';
 import { getPileCardAnchor, getPlayerHandCardAnchor, getRevealCardAnchor } from '../utils/dom';
 import './VisualGallery.css';
@@ -152,6 +156,11 @@ const SCENES = [
   ['flight-reveal-opponent', '收入手牌 · 全程背面', '演出'],
   ['resurrection', '邪神复活', '演出'],
   ['dice-rest', '桌游骰子 · 双骰休息', '演出'],
+  ['impact-hp', '受击 · HP', '演出'],
+  ['impact-san', '受击 · SAN', '演出'],
+  ['reveal-ordinary', '翻牌 · 普通牌', '演出', 'DRAW_REVEAL'],
+  ['reveal-omen', '翻牌 · 负面查验', '演出'],
+  ['reveal-god', '翻牌 · 邪神', '演出'],
   ['dice-single', '桌游骰子 · 单骰检定', '演出'],
   ...Object.keys(RINFO).map((role, i) => [`role-reveal-${i}`, `身份揭示 · ${role}`, '演出']),
   ['result-treasure', '结算 · 寻宝者获胜', '结算'],
@@ -180,6 +189,17 @@ const ZONES = Object.entries(FIXED_ZONE_CARD_VARIANTS_BY_KEY).map(([key, variant
   ...variants.find(card => card.expansion === '地神的潜影'), key, letter: key[0], num: Number(key[1]), id: `gallery-zone-${i}`,
 }));
 const GODS = ['CTH', 'NYA', 'ZHU'].map(godCard);
+const PREVIEW_ANIMS = {
+  'impact-hp': { type: 'HP_DAMAGE', hitIndices: [2],
+    statEvents: [{ id: 'gallery-hp', type: 'HP_LOSS', target: 2, from: { hp: 10 }, to: { hp: 7 } }] },
+  'impact-san': { type: 'SAN_DAMAGE', hitIndices: [2],
+    statEvents: [{ id: 'gallery-san', type: 'SAN_LOSS', target: 2, from: { san: 6 }, to: { san: 4 } }] },
+  'reveal-ordinary': { type: 'DRAW_CARD', card: ZONES.find(c => c.polarity !== 'negative'), targetPid: 0 },
+  'reveal-omen': { type: 'DRAW_CARD', card: INSPECTION_DECK.find(c => c.type === 'negative'), targetPid: 0 },
+  'reveal-god': { type: 'DRAW_CARD', card: GODS[0], targetPid: 0 },
+  'dice-single': { type: 'DICE_ROLL', d1: 4, d2: 0, rollerName: '你', dodgeSuccess: true },
+  'dice-rest': { type: 'DICE_ROLL', d1: 4, d2: 6, rollerName: '你' },
+};
 const TREASURE_HAND = ['A1', 'B2', 'C3', 'D4'].map(key => ZONES.find(card => card.key === key));
 
 function makeState(scene, expansionKey) {
@@ -271,7 +291,8 @@ function makeState(scene, expansionKey) {
     inspectionDiscard: [], log: LOG, skillUsed: false, restUsed: false, multiplyUsed: false,
     huntAbandoned: [], godFromHandUsed: false, godTriggeredThisTurn: false, selectedCard: 0,
     _isMP: waiting || ['battle-mp', 'emoji', 'exit', 'reconnect'].includes(id),
-    drawReveal: { card: ZONES[0], needsDecision: true, drawerName: waiting ? '艾伦' : '你', drawerIdx: targetIdx },
+    drawReveal: { card: id === 'reveal-ordinary' ? PREVIEW_ANIMS[id].card : ZONES[0],
+      needsDecision: true, drawerName: waiting ? '艾伦' : '你', drawerIdx: targetIdx },
     abilityData: {
       godCard: GODS[0], drawerIdx: targetIdx, forcedConvert: id === 'god-forced',
       targetIdx, playerIndex: targetIdx, actorIdx: 1, afterHp: 4, afterSan: 8, lostHp: 3, lostSan: 1,
@@ -296,11 +317,20 @@ function BattleFixture({ scene, expansionKey, onAction, onScene }) {
   const [wetComparison, setWetComparison] = useState('live');
   useEffect(() => {
     if (!sailingPreview) return;
-    const timer = setTimeout(() => setSailingActive(false), 2760);
+    const timer = setTimeout(() => setSailingActive(false), SAILING_DURATION_MS);
     return () => clearTimeout(timer);
   }, [sailingPreview]);
   const [deathPreview, setDeathPreview] = useState(null);
-  const { guillotineTargets, petrifyTargets } = useDamageAnimationEffects({ anim: deathPreview });
+  const anim = PREVIEW_ANIMS[scene[0]];
+  const { sceneShake } = useGlobalShakeEffects({ anim });
+  const [impactShown, setImpactShown] = useState(false);
+  useEffect(() => {
+    if (!anim?.statEvents) return;
+    const timer = setTimeout(() => setImpactShown(true), impactTime(anim));
+    return () => clearTimeout(timer);
+  }, [anim]);
+  const { guillotineTargets, petrifyTargets, knifeTargets, sanTargets, hitIndices, sanHitIndices } =
+    useDamageAnimationEffects({ anim: deathPreview || anim });
   useEffect(() => {
     if (!deathPreview || ![...guillotineTargets, ...petrifyTargets].length) return undefined;
     const timeout = setTimeout(() => setDeathPreview(null), deathPreview.type === 'GUILLOTINE' ? 1400 : 3200);
@@ -357,20 +387,21 @@ function BattleFixture({ scene, expansionKey, onAction, onScene }) {
     return () => cancelAnimationFrame(handle);
   }, [scene, layout.vw, layout.vh, refs]);
 
+  const stats = state.players.map(({ hp, san }) => ({ hp, san }));
   const baseProps = {
     ...layout, ...callbacks, ...refs, ...rects,
     gs: state, me: state.players[0], visualMe: state.players[0], visualPlayers: state.players,
     visualDiscard: state.discard, visualCurrentTurn: state.currentTurn, currentTurnPlayer: state.players[state.currentTurn],
-    displayStats: Object.fromEntries(state.players.map(player => [player.id, { hp: player.hp, san: player.san }])),
+    sceneShake, displayStats: impactShown ? applyStatAnimationImpact(stats, anim) : stats,
     visibleLog: LOG, ri: RINFO[state.players[0].role], skillRi: RINFO[state.players[0].role],
-    phase: state.phase, myTurn: !waiting, isVisualPlayerTurn: !waiting, isMultiplayer: state._isMP,
+    anim, phase: state.phase, myTurn: !waiting, isVisualPlayerTurn: !waiting && state.currentTurn === 0, isMultiplayer: state._isMP,
     isSpectating: id === 'battle-spectate', decisionContext: { localCanAct: !waiting, presentation: waiting ? 'waiting' : 'interactive' },
     isActionControlsHidden: waiting, canShowEndTurnButton: true, effectiveHandLimit,
     effectiveSkillName: RINFO[state.players[0].role].skillName, isSelfDeadPanelDimmed: id === 'battle-spectate',
     displayPhaseLabel: scene[1], cardHintText: '选择手牌或行动按钮',
     promptWarningTextColor: '#e7a48b', promptActiveTextColor: '#e3cf9a', promptCautionTextColor: '#cfaa6b',
     promptSafeTextColor: '#a9bc92', promptMutedTextColor: '#a59475',
-    hitIndices: [], sanHitIndices: [], hpHealIndices: [], sanHealIndices: [], guillotinedPids: new Set(guillotineTargets.map(target => target.pi)),
+    hitIndices, sanHitIndices, hpHealIndices: [], sanHealIndices: [], guillotinedPids: new Set(guillotineTargets.map(target => target.pi)),
     godHighlightPanelBursts: {}, damageLinkGhosts: [], damageLinkEstablishAnims: [], huntAbandoned: [],
     isLocalSeatIndex: localSeat, isLocalCurrentTurn: () => !waiting, isLocalNyaBorrowPhase: truth,
     isLocalTortoiseSelectPhase: () => !waiting, isLocalGodChoice: !waiting, isLocalDrawDecision: !waiting,
@@ -431,7 +462,13 @@ function BattleFixture({ scene, expansionKey, onAction, onScene }) {
   };
   return <>
     <BattleScreen {...baseProps} />
-    <GlobalAnimLayer decisionProps={baseProps} expansionKey={expansionKey} />
+    {(anim?.type !== 'DRAW_CARD' || rects.deckAreaRect) &&
+      <GlobalAnimLayer anim={anim} decisionProps={baseProps} expansionKey={expansionKey}
+        canFinishRevealEarly={id === 'reveal-ordinary'} finishRevealEarly={() => { onScene('battle'); return true; }} />}
+    <GameLayerPortal>
+      <KnifeEffect targets={knifeTargets} />
+      <SanMistOverlay targets={sanTargets} />
+    </GameLayerPortal>
     {id === 'battle-coastal-sailing' && <>
         {wetComparison !== 'live' && <style>{`[data-sailing-wet-region] { opacity: ${{ wet: '.8', half: '.4', front: '.8', dry: '0' }[wetComparison]} !important; clip-path: none !important; mask-position: 0% 0%, 0% 0%, 0% 0%, ${wetComparison === 'front' ? '42% 42%' : '100% 100%'} !important; }`}</style>}
       <div style={{ position: 'fixed', top: 8, left: '40%', zIndex: 10000, display: 'flex', gap: 8, background: '#071820', color: '#c5dadd', border: '1px solid #607879', padding: '6px 10px' }}>
@@ -648,12 +685,13 @@ export function GalleryScenePreview({ scene, expansionKey, onAction, onScene }) 
     {id.startsWith('full-log') && <FullLogModal log={id === 'full-log-empty' ? [] : LOG} onClose={close} />}
     {id === 'discard-pile' && <DiscardOverlay cards={[...ZONES.slice(0, 8), ...GODS]} onClose={close} />}
     {(id === 'card-zone-detail' || id === 'card-god-detail') && <CardFaceTooltip card={id === 'card-god-detail' ? GODS[0] : ZONES[0]} godLevel={2} position={{ left: 120, top: 400, width: 82, height: 82 * CARD_FACE_RATIO }} />}
-    {id === 'treasure-win' && <TreasureMapAnim hand={TREASURE_HAND} onConfirm={() => onAction('宣布胜利')} />}
-    {id === 'treasure-wait' && <TreasureMapAnim hand={TREASURE_HAND} sourcePlayerIndex={1} subtitle="艾伦集齐了全部编号" waitingLabel="正在等待艾伦宣布胜利…" />}
     {(id.startsWith('flight-') || id === 'swap-shuffle') && <CardFlightFixture id={id} expansionKey={expansionKey} />}
-    {id === 'resurrection' && <GodResurrectionAnim onDone={noop} />}
-    {id.startsWith('dice-') && <DiceRollAnim anim={{ type: 'DICE_ROLL', d1: 4, d2: id === 'dice-single' ? 0 : 6, rollerName: '你', dodgeSuccess: true }} />}
-    {id.startsWith('role-reveal-') && <RoleRevealAnim role={Object.keys(RINFO)[Number(id.at(-1))]} onDone={noop} />}
+    <GameLayerPortal>
+      {id === 'treasure-win' && <TreasureMapAnim hand={TREASURE_HAND} onConfirm={() => onAction('宣布胜利')} />}
+      {id === 'treasure-wait' && <TreasureMapAnim hand={TREASURE_HAND} sourcePlayerIndex={1} subtitle="艾伦集齐了全部编号" waitingLabel="正在等待艾伦宣布胜利…" />}
+      {id === 'resurrection' && <GodResurrectionAnim onDone={noop} />}
+      {id.startsWith('role-reveal-') && <RoleRevealAnim role={Object.keys(RINFO)[Number(id.at(-1))]} onDone={noop} />}
+    </GameLayerPortal>
     {id === 'debug-settings' && <DebugFixture onAction={onAction} />}
   </>;
 }

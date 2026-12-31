@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ROLE_CULTIST, ROLE_HUNTER, ROLE_TREASURE } from '../game/coreUtils';
 import {
   buildNormalStateBroadcast,
@@ -7,14 +7,246 @@ import {
   getMultiplayerWinnerRole,
   isEndTurnReplayDecisionState,
   shouldSuppressNormalStateBroadcast,
+  useMultiplayerStateBroadcast,
 } from './useMultiplayerStateBroadcast';
+
+const hooks = vi.hoisted(() => ({ current: null }));
+vi.mock('react', () => ({
+  useEffect: (...args) => hooks.current.useEffect(...args),
+  useRef: (...args) => hooks.current.useRef(...args),
+}));
+
+// Retain dependency slots between renders and execute the production effects.
+// Calling the pure broadcast builders cannot reproduce a roomUpdated rerender.
+function renderBroadcast(args) {
+  const slots = [];
+  const refs = [];
+  let cursor = 0;
+  let refCursor = 0;
+  const runtime = {
+    useRef(value) { return (refs[refCursor++] ||= { current: value }); },
+    useEffect(callback, deps) {
+      const index = cursor++;
+      const previous = slots[index];
+      if (!previous || deps.some((value, i) => !Object.is(value, previous.deps[i]))) {
+        slots[index] = { deps, callback, cleanup: previous?.cleanup, pending: true };
+      }
+    },
+  };
+  return {
+    render(patch = {}) {
+      Object.assign(args, patch);
+      if (Object.hasOwn(patch, 'gs')) args.latestGsRef.current = patch.gs;
+      cursor = 0;
+      refCursor = 0;
+      hooks.current = runtime;
+      // eslint-disable-next-line react-hooks/rules-of-hooks -- Run the actual hook with retained effect dependencies.
+      runtime.result = useMultiplayerStateBroadcast(args);
+      slots.filter(slot => slot.pending).forEach(slot => {
+        slot.pending = false;
+        slot.cleanup?.();
+        slot.cleanup = slot.callback();
+      });
+    },
+    unmount() { slots.forEach(slot => slot.cleanup?.()); },
+    get result() { return runtime.result; },
+  };
+}
+
+const renderers = [];
+afterEach(() => {
+  renderers.splice(0).forEach(renderer => renderer.unmount());
+  hooks.current = null;
+  vi.useRealTimers();
+});
+
+function setupBroadcast(patch = {}) {
+  const gs = {
+    _isMP: true,
+    phase: 'HUNT_WAIT_REVEAL',
+    currentTurn: 0,
+    _turnKey: 5,
+    players: [{ name: '追猎者' }, { name: '目标' }, { name: '观察者' }],
+    abilityData: { huntTi: 1, huntPromptId: 'hunt-prompt-5' },
+    log: ['等待目标亮牌'],
+    _visualEvents: [],
+  };
+  const socket = { connected: true, emit: vi.fn(), timeout: vi.fn(function () { return this; }) };
+  const args = {
+    gs,
+    setGs: vi.fn(),
+    isMultiplayer: true,
+    playerUUID: 'hunter',
+    roomModal: { roomId: 'room-1', aiAuthorityUuid: 'observer', players: [{ uuid: 'hunter' }, { uuid: 'target', isAI: false }, { uuid: 'observer' }] },
+    socketRef: { current: socket },
+    myPlayerIndexRef: { current: 0 },
+    gameEndSentRef: { current: false },
+    receivedGsRef: { current: false },
+    latestGsRef: { current: gs },
+    consumedVisualEventIdsRef: { current: new Set() },
+    anim: null,
+    animExiting: false,
+    showTutorial: false,
+    animQueueRef: { current: [] },
+    pendingGsRef: { current: null },
+    ...patch,
+  };
+  const renderer = renderBroadcast(args);
+  renderers.push(renderer);
+  return { args, socket, renderer };
+}
+
+function aiRoomUpdate(room) {
+  return { ...room, players: room.players.map(player => player.uuid === 'target' ? { ...player, isAI: true } : player) };
+}
+
+describe('useMultiplayerStateBroadcast room metadata rerenders', () => {
+  it('preserves one requested return through same-match restored snapshots and cancels it when gameplay is cleared', () => {
+    const { args, socket, renderer } = setupBroadcast();
+    const terminal = { ...args.gs, _mpMatchId: 'match-a', gameOver: { winner: ROLE_TREASURE } };
+    renderer.render({ gs: terminal, roomModal: { ...args.roomModal, matchId: 'match-a', inGame: true } });
+    const onReturn = vi.fn();
+    renderer.result.requestReturnToRoom(onReturn);
+    const oldAck = socket.emit.mock.calls.find(([event]) => event === 'gameEnd')[2];
+    renderer.render({ gs: JSON.parse(JSON.stringify(terminal)) });
+    oldAck(null, { ok: true, matchId: 'match-a' });
+    expect(onReturn).not.toHaveBeenCalled();
+    socket.emit.mock.calls.filter(([event]) => event === 'gameEnd').at(-1)[2](null, { ok: true, matchId: 'match-a' });
+    expect(onReturn).toHaveBeenCalledOnce();
+    renderer.result.requestReturnToRoom(vi.fn());
+    expect(onReturn).toHaveBeenCalledOnce();
+    renderer.render({ gs: null, isMultiplayer: false });
+    oldAck(null, { ok: true, matchId: 'match-a' });
+    expect(onReturn).toHaveBeenCalledOnce();
+  });
+
+  it.each(['gameOver', 'roomId', 'matchId'])('refuses an unsafe return without %s', missing => {
+    const { args, renderer } = setupBroadcast();
+    const gs = { ...args.gs, _mpMatchId: 'match-a', gameOver: { winner: ROLE_TREASURE } };
+    const roomModal = { ...args.roomModal, matchId: 'match-a', inGame: false };
+    if (missing === 'gameOver') gs.gameOver = null;
+    if (missing === 'matchId') delete gs._mpMatchId;
+    if (missing === 'roomId') delete roomModal.roomId;
+    renderer.render({ gs, roomModal });
+    const onReturn = vi.fn();
+    expect(renderer.result.requestReturnToRoom(onReturn)).toBe(false);
+    expect(onReturn).not.toHaveBeenCalled();
+  });
+
+  it('retries a lost terminal packet and returns once only after its matching acknowledgement', async () => {
+    vi.useFakeTimers();
+    const { args, socket, renderer } = setupBroadcast();
+    const terminal = { ...args.gs, _mpMatchId: 'match-a', gameOver: { winner: ROLE_TREASURE, winnerIdx: 0 } };
+    renderer.render({ gs: terminal, roomModal: { ...args.roomModal, matchId: 'match-a', inGame: true } });
+    const onReturn = vi.fn();
+    const duplicateReturn = vi.fn();
+    expect(renderer.result.requestReturnToRoom(onReturn)).toBe(false);
+    expect(renderer.result.requestReturnToRoom(duplicateReturn)).toBe(false);
+    expect(args.gameEndSentRef.current).toBe(false);
+    await vi.advanceTimersByTimeAsync(2500);
+    const endCalls = socket.emit.mock.calls.filter(([event]) => event === 'gameEnd');
+    expect(endCalls).toHaveLength(2);
+    endCalls[1][2](null, { ok: true, matchId: 'match-a' });
+    expect(args.gameEndSentRef.current).toBe(true);
+    expect(onReturn).toHaveBeenCalledOnce();
+    expect(duplicateReturn).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(socket.emit.mock.calls.filter(([event]) => event === 'gameEnd')).toHaveLength(2);
+    renderer.unmount();
+    vi.useRealTimers();
+  });
+
+  it('lets a guest return on matching waiting-room confirmation and ignores an old acknowledgement after rematch', () => {
+    const { args, socket, renderer } = setupBroadcast();
+    const terminal = { ...args.gs, _mpMatchId: 'match-a', gameOver: { winner: ROLE_TREASURE } };
+    renderer.render({ gs: terminal, roomModal: { ...args.roomModal, matchId: 'match-a', inGame: true } });
+    const onReturn = vi.fn();
+    renderer.result.requestReturnToRoom(onReturn);
+    const oldAck = socket.emit.mock.calls.find(([event]) => event === 'gameEnd')[2];
+    oldAck(null, { ok: false, reason: 'not_authority', matchId: 'match-a' });
+    renderer.render({ roomModal: { ...args.roomModal, inGame: true, count: 3 } });
+    expect(onReturn).not.toHaveBeenCalled();
+    renderer.render({ roomModal: { ...args.roomModal, inGame: false } });
+    expect(onReturn).toHaveBeenCalledOnce();
+    args.gameEndSentRef.current = false;
+    renderer.render({ gs: { ...terminal, _mpMatchId: 'match-b', gameOver: null }, roomModal: { ...args.roomModal, matchId: 'match-b', inGame: true } });
+    oldAck(null, { ok: true, matchId: 'match-a' });
+    expect(args.gameEndSentRef.current).toBe(false);
+    expect(onReturn).toHaveBeenCalledOnce();
+  });
+
+  it('does not consume the terminal broadcast while disconnected and sends it after an authoritative restore', () => {
+    const { args, socket, renderer } = setupBroadcast();
+    socket.connected = false;
+    const terminal = { ...args.gs, _mpMatchId: 'match-a', gameOver: { winner: ROLE_TREASURE, winnerIdx: 0 } };
+    renderer.render({ gs: terminal });
+    expect(args.gameEndSentRef.current).toBe(false);
+    expect(socket.emit).not.toHaveBeenCalled();
+    socket.connected = true;
+    renderer.render({ gs: JSON.parse(JSON.stringify(terminal)) });
+    socket.emit.mock.calls.find(([event]) => event === 'gameEnd')[2](null, { ok: true, matchId: 'match-a' });
+    expect(args.gameEndSentRef.current).toBe(true);
+    expect(socket.emit.mock.calls.map(([event]) => event)).toEqual(['mpStateSync', 'gameEnd']);
+    renderer.render({ roomModal: aiRoomUpdate(args.roomModal) });
+    expect(socket.emit).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not echo a received hunt wait when the same room announces AI takeover', () => {
+    const { args, socket, renderer } = setupBroadcast({ receivedGsRef: { current: true } });
+    const waitingGs = args.gs;
+    renderer.render();
+    expect(args.receivedGsRef.current).toBe(false);
+    expect(socket.emit).not.toHaveBeenCalled();
+
+    renderer.render({ roomModal: aiRoomUpdate(args.roomModal) });
+    expect(args.gs).toBe(waitingGs);
+    expect(socket.emit).not.toHaveBeenCalled();
+  });
+
+  it('does not resend a locally published hunt wait for same-room metadata changes', () => {
+    const { args, socket, renderer } = setupBroadcast();
+    renderer.render();
+    expect(socket.emit).toHaveBeenCalledTimes(1);
+
+    renderer.render({ roomModal: aiRoomUpdate(args.roomModal) });
+    expect(socket.emit).toHaveBeenCalledTimes(1);
+  });
+
+  it('still publishes a fresh local state after skipping a received wait', () => {
+    const { args, socket, renderer } = setupBroadcast({ receivedGsRef: { current: true } });
+    renderer.render();
+    const nextGs = { ...args.gs, phase: 'HUNT_CONFIRM', abilityData: { ...args.gs.abilityData, revCard: { id: 'revealed' } } };
+    renderer.render({ gs: nextGs });
+
+    expect(socket.emit).toHaveBeenCalledExactlyOnceWith('mpStateSync', { roomId: 'room-1', gs: nextGs });
+  });
+
+  it('still publishes the current local state when animation blocking ends', () => {
+    const { args, socket, renderer } = setupBroadcast({ anim: { type: 'HUNT_TARGET' } });
+    renderer.render();
+    renderer.render({ roomModal: aiRoomUpdate(args.roomModal) });
+    expect(socket.emit).not.toHaveBeenCalled();
+
+    renderer.render({ anim: null });
+    expect(socket.emit).toHaveBeenCalledExactlyOnceWith('mpStateSync', { roomId: 'room-1', gs: args.gs });
+  });
+
+  it('still publishes when the actual room ID changes', () => {
+    const { args, socket, renderer } = setupBroadcast();
+    renderer.render();
+    renderer.render({ roomModal: { ...args.roomModal, roomId: 'room-2' } });
+
+    expect(socket.emit).toHaveBeenCalledTimes(2);
+    expect(socket.emit).toHaveBeenLastCalledWith('mpStateSync', { roomId: 'room-2', gs: args.gs });
+  });
+});
 
 describe('useMultiplayerStateBroadcast helpers', () => {
   it('only forwards multiplayer winner roles to gameEnd', () => {
     expect(getMultiplayerWinnerRole({ winner: ROLE_TREASURE })).toBe(ROLE_TREASURE);
     expect(getMultiplayerWinnerRole({ winner: ROLE_HUNTER })).toBe(ROLE_HUNTER);
     expect(getMultiplayerWinnerRole({ winner: ROLE_CULTIST })).toBe(ROLE_CULTIST);
-    expect(getMultiplayerWinnerRole({ winner: 'LOSE_ALL' })).toBe(null);
+    expect(getMultiplayerWinnerRole({ winner: 'LOSE_ALL' })).toBe('LOSE_ALL');
     expect(getMultiplayerWinnerRole(null)).toBe(null);
   });
 
@@ -152,5 +384,24 @@ describe('useMultiplayerStateBroadcast helpers', () => {
       gs,
     });
     expect(socket.emit.mock.calls.map(([event]) => event)).toEqual(['mpStateSync', 'gameEnd']);
+  });
+});
+
+describe('private swap reconnect checkpoints', () => {
+  it.each(['SWAP_STEAL_CARD', 'SWAP_GIVE_CARD'])('persists %s while keeping the normal broadcast suppressed', phase => {
+    const {args,socket,renderer}=setupBroadcast();
+    const gs={...args.gs,_mpMatchId:'match-swap',phase,skillUsed:phase==='SWAP_GIVE_CARD',abilityData:{swapTi:1,takenCard:{id:'taken'}}};
+    renderer.render({gs});
+    expect(socket.emit).toHaveBeenCalledWith('mpStateSync',expect.objectContaining({swapCheckpoint:true,matchId:'match-swap',gs}));
+    expect(shouldSuppressNormalStateBroadcast(gs)).toBe(true);
+  });
+  it('does not echo a restored preview or buffer a disconnected preview', () => {
+    const {args,socket,renderer}=setupBroadcast();
+    args.receivedGsRef.current=true;
+    renderer.render({gs:{...args.gs,phase:'SWAP_GIVE_CARD'}});
+    expect(socket.emit).not.toHaveBeenCalled();
+    socket.connected=false;
+    renderer.render({gs:{...args.gs,phase:'SWAP_STEAL_CARD'}});
+    expect(socket.emit).not.toHaveBeenCalled();
   });
 });

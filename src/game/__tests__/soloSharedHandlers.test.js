@@ -5,6 +5,7 @@ import * as game from '../index';
 import * as animQueueHelpers from '../animQueueHelpers';
 import * as apophisAnimQueue from '../apophisAnimQueue';
 import * as animationTiming from '../animationTiming';
+import { animationDeadlineSchedule } from '../animationDeadline';
 import * as queueMachine from '../animationQueueMachine';
 import { isAiSeat } from '../rotateState';
 import { buildSwapCardsVisualTransaction } from '../identitySkillVisualTransaction';
@@ -160,8 +161,9 @@ describe('single-player shared handlers after multiplayer synchronization', () =
     const pending = { phase: 'AI_TURN', players: [{ name: '旧角色' }] };
     const oldCallback = vi.fn();
     const context = {
-      ...queueMachine, ...animationTiming,
+      ...queueMachine, ...animationTiming, animationDeadlineSchedule,
       isMultiplayer: false, paused: false, guillotineReady: true,
+      playbackDeadlineMs: null, deadlinePulse: 0, performance,
       anim: { type: 'HP_DAMAGE', _playbackId: 17, durationMs: 100, impactAtMs: 50,
         visualTimeline: [{ atMs: 50, patch: { players: pending.players } }] },
       ANIM_STEP_GAP: 0, Date, setTimeout, clearTimeout,
@@ -170,7 +172,9 @@ describe('single-player shared handlers after multiplayer synchronization', () =
       playbackRef: { current: { id: 17, elapsedMs: 0, runningSinceMs: null, firedCueIds: new Set() } },
       queueLifecycleRef: { current: { phase: 'playing', previousPhase: null } },
       consumedVisualEventIdsRef: { current: new Set(['old-event']) },
+      completedMpHuntRevealPromptIdsRef: { current: new Set(['old-hunt-prompt']) },
       pendingMpRawQueueRef: { current: [pending] }, pendingMpLatestStateRawRef: { current: pending },
+      recentMpAnimatedRawSignaturesRef: { current: ['old'] },
       pendingMpAiTakeoverRef: { current: pending }, mpOpeningRoleRevealPendingRef: { current: true },
       endTurnSeqRef: { current: { events: ['old'] } }, latestGsRef: { current: pending },
       roseThornPrevRef: { current: {} },
@@ -181,6 +185,7 @@ describe('single-player shared handlers after multiplayer synchronization', () =
       setEarthquakeVisualPlayers: vi.fn(), visualStateLocks: { clear: vi.fn() },
       traceAnimationQueue: vi.fn(), advanceQueue: vi.fn(), applyVisualPatch: vi.fn(),
       setDisplayStats: vi.fn(), revealAnimLogs: vi.fn(),
+      applyPresentationCue: vi.fn(),
       sendQueueLifecycleEvent: type => {
         context.queueLifecycleRef.current = queueMachine.transitionAnimationQueue(context.queueLifecycleRef.current, type);
       },
@@ -193,6 +198,8 @@ describe('single-player shared handlers after multiplayer synchronization', () =
     context.returnToMainMenu();
     expect(context.setGs).toHaveBeenCalledWith(null);
     expect(context.pendingGsRef.current).toBeNull();
+    expect(context.recentMpAnimatedRawSignaturesRef.current).toEqual([]);
+    expect(context.completedMpHuntRevealPromptIdsRef.current.size).toBe(0);
     expect(context.pendingVisualEventIdsRef.current).toEqual([]);
     expect(context.endTurnSeqRef.current).toBeNull();
     expect(context.latestGsRef.current).toBeNull();
@@ -202,6 +209,7 @@ describe('single-player shared handlers after multiplayer synchronization', () =
     expect(context.applyVisualPatch).not.toHaveBeenCalled();
     expect(context.setDisplayStats).not.toHaveBeenCalled();
     expect(context.revealAnimLogs).not.toHaveBeenCalled();
+    expect(context.applyPresentationCue).not.toHaveBeenCalled();
     expect(oldCallback).not.toHaveBeenCalled();
     context.cleanup();
   });

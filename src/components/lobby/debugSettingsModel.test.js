@@ -9,10 +9,19 @@ import {
   getExpansionDefaults,
   getFirstZoneCardForSlot,
   getDebugRoleComposition,
+  getGmSetup,
 } from './debugSettingsModel';
 import { EXPANSION_RANDOM_KEY, TEMPORARY_STARS_CALL_KEY } from '../../game/setup';
 
 describe('debugSettingsModel', () => {
+  it('ignores disabled presets and limits keep overrides to ordinary zone cards', () => {
+    const settings = { debugForceCard: '1', debugForceCardKeep: 'keep', debugForceZoneCardKey: 'A1', debugForceZoneCardName: '坠落' };
+    expect(getGmSetup(settings)).toBeNull();
+    settings.localDebugMode = true;
+    expect(getGmSetup(settings).debugDraw).toMatchObject({ target: 'player', keep: 'auto', zoneName: '坠落' });
+    expect(getGmSetup({ ...settings, debugForceCardType: 'god' }).debugDraw.keep).toBe('auto');
+    expect(getGmSetup({ ...settings, debugForceZoneCardKey: 'A2', debugForceZoneCardName: '蚂蚁虽小' }).debugDraw.keep).toBe('keep');
+  });
   it('Debug 拓展包选项包含随机、正式地神与临时群星主题', () => {
     const options = getDebugExpansionOptions();
     const { playableExpansionKeys, selectedExpansionKey, selectedDeckExpansionKey } = getDebugExpansionSelection(TEMPORARY_STARS_CALL_KEY);

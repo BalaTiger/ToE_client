@@ -4,6 +4,7 @@ import { COASTAL_CORNER, getCoastalGeometry } from './coastalGeometry';
 import { CoastalTorch } from './CoastalTorch';
 import { SailingSpray } from './SailingSpray';
 import './coastal-layout.css';
+import './coastal-focus.css';
 
 export function CoastalOpponents({ children, currentTurn, compact, ref }) {
   const panels = Children.toArray(children);
@@ -19,7 +20,7 @@ export function CoastalOpponents({ children, currentTurn, compact, ref }) {
 }
 
 // The existing regions keep their refs and game callbacks when their positions change.
-export function CoastalBattleLayout({ opponents, middle, prompt, hand, effects, turn, turnLabel, counts, compact, paused = false, sceneShake, sailingEnabled = false, sailingActive = false, width = 1200, height = 620 }) {
+export function CoastalBattleLayout({ opponents, middle, prompt, hand, effects, focus, targetPrompt, turn, turnLabel, counts, compact, paused = false, sceneShake, sailingEnabled = false, sailingActive = false, width = 1200, height = 620 }) {
   const [self, piles, log] = Children.toArray(middle.props.children);
   const boardRef = useRef(null);
   const rolesRef = useRef(null);
@@ -53,6 +54,7 @@ export function CoastalBattleLayout({ opponents, middle, prompt, hand, effects, 
       '--toe-coastal-corner-right': `${COASTAL_CORNER.right}px`,
       ...(geometry ? {
       '--toe-coastal-height': `${geometry.height}px`,
+      '--toe-roles-bottom': `${geometry.rolesBottom}px`,
       '--toe-coastal-self-left': `${geometry.self.left}px`,
       '--toe-coastal-self-top': `${geometry.self.top}px`,
       '--toe-coastal-self-width': `${geometry.self.width}px`,
@@ -85,9 +87,10 @@ export function CoastalBattleLayout({ opponents, middle, prompt, hand, effects, 
     </div>
     {sailingEnabled && <SailingSpray active={sailingActive} paused={paused} width={geometry?.width ?? width} height={geometry?.height ?? height} />}
     <img className="toe-coastal-foreground" src={buildPublicUrl('/img/ui/coastal/foreground-torch.webp')} alt="" aria-hidden="true" />
-    <CoastalTorch paused={paused} sceneShake={sceneShake} sailingEnabled={sailingEnabled} sailingActive={sailingActive} sailingPaused={paused} />
+    <CoastalTorch focus={focus} paused={paused} sceneShake={sceneShake} sailingEnabled={sailingEnabled} sailingActive={sailingActive} sailingPaused={paused} />
     <div className="toe-coastal-self">{sailingEnabled ? cloneElement(self, { sailingEnabled, sailingActive, sailingPaused: paused }) : self}</div>
     <div ref={rolesRef} className="toe-coastal-roles">{opponents}</div>
+    {targetPrompt}
     <div className="toe-coastal-turn">
       <img src={buildPublicUrl('/img/ui/coastal/corner-b-header.webp')} alt="" aria-hidden="true" />
       <div className="toe-coastal-turn-copy"><strong>回合 {turn}</strong><span>{turnLabel}</span></div>
@@ -95,7 +98,7 @@ export function CoastalBattleLayout({ opponents, middle, prompt, hand, effects, 
     <div className="toe-coastal-log">{cloneElement(log, { coastalBook: true })}</div>
     <div className="toe-coastal-piles">{geometry ? cloneElement(piles, { baseHeight: geometry.piles.height, cardWidth: geometry.piles.cardWidth }) : piles}</div>
     <div ref={effectsRef} className="toe-coastal-effects">{effects}</div>
-    <div ref={countsRef} className="toe-coastal-counts" aria-label="牌堆计数" style={{ '--toe-coastal-counter-image': `url('${buildPublicUrl('/img/ui/coastal/counter.webp')}')` }}>
+    <div ref={countsRef} className="toe-coastal-counts" aria-label="牌堆计数">
       <div><span aria-hidden="true">✧</span><span>检定</span><strong>{counts.inspection}</strong></div>
       <div><span aria-hidden="true">▱</span><span>牌堆</span><strong>{counts.deck}</strong></div>
       <div><span aria-hidden="true">♜</span><span>弃牌</span><strong>{counts.discard}</strong></div>

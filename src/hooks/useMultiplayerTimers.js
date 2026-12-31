@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { cardLogText } from '../game/coreUtils';
-import { createHuntRevealEvent } from '../game/visualEvents';
+import { canRevealForHunt } from '../game/coreUtils';
 
 export function startSecondCountdown({ seconds, warningAt, setSeconds, intervalRef, playTickSound, onComplete }) {
   setSeconds(seconds);
@@ -50,7 +49,15 @@ function useMpSecondTimer({ active, seconds, warningAt, playTickSound, onTimeout
 
 export function getMpTurnTimerOwnerKey(gs) {
   if (!gs) return '';
-  return `${gs._turnKey ?? 'turn'}:${gs.currentTurn ?? 'none'}`;
+  return `${gs._mpMatchId ?? 'match'}:${gs._turnKey ?? 'turn'}:${gs.currentTurn ?? 'none'}`;
+}
+
+function ownsTimeoutState(current, expected) {
+  return !!current && !current.gameOver
+    && current._mpMatchId === expected?._mpMatchId
+    && current._turnKey === expected?._turnKey
+    && current.currentTurn === expected?.currentTurn
+    && current.phase === expected?.phase;
 }
 
 export function getMpTurnTimerMode({
@@ -111,8 +118,11 @@ export function useMpCthDecisionTimer({
     seconds: 15,
     warningAt: 5,
     playTickSound,
-    onTimeout: () => setGs(p => p ? { ...p, _mpAutoCthDecision: true } : p),
-    deps: [isMpCthDecisionPhase, gs?.phase, gs?.drawReveal?.card?.id, gs?.abilityData?.godCard?.id, gs?.gameOver, playTickSound],
+    onTimeout: () => setGs(p => ownsTimeoutState(p, gs)
+      && p.drawReveal?.card?.id === gs.drawReveal?.card?.id
+      && p.abilityData?.godCard?.id === gs.abilityData?.godCard?.id
+      ? { ...p, _mpAutoCthDecision: true } : p),
+    deps: [isMpCthDecisionPhase, gs?._mpMatchId, gs?._turnKey, gs?.currentTurn, gs?.phase, gs?.drawReveal?.card?.id, gs?.abilityData?.godCard?.id, gs?.gameOver, playTickSound],
   });
 }
 
@@ -128,8 +138,9 @@ export function useMpDiscardTimer({
     seconds: 15,
     warningAt: 10,
     playTickSound,
-    onTimeout: () => setGs(p => p ? { ...p, _mpAutoDiscard: true } : p),
-    deps: [isMultiplayer, gs?.phase, gs?.currentTurn, gs?._turnKey, gs?._mpEndTurnDiscardResolved, gs?.gameOver, playTickSound],
+    onTimeout: () => setGs(p => ownsTimeoutState(p, gs) && !p._mpEndTurnDiscardResolved
+      ? { ...p, _mpAutoDiscard: true } : p),
+    deps: [isMultiplayer, gs?._mpMatchId, gs?.phase, gs?.currentTurn, gs?._turnKey, gs?._mpEndTurnDiscardResolved, gs?.gameOver, playTickSound],
   });
 }
 
@@ -189,7 +200,7 @@ export function useMpTurnTimer({
     mpTurnOwnerRef.current = ownerKey;
     mpTurnStartRef.current = Date.now() - elapsedBefore;
     if (remMs <= 0) {
-      setGs(p => p ? { ...p, _mpEndTurn: true } : p);
+      setGs(p => ownsTimeoutState(p, gs) ? { ...p, _mpEndTurn: true } : p);
       return clearTurnTimer;
     }
     const intervalId = startSecondCountdown({
@@ -199,7 +210,8 @@ export function useMpTurnTimer({
       intervalRef: mpTurnIntervalRef,
       playTickSound,
     });
-    mpTurnTimeoutRef.current = setTimeout(() => setGs(p => p ? { ...p, _mpEndTurn: true } : p), remMs);
+    mpTurnTimeoutRef.current = setTimeout(() => setGs(p => ownsTimeoutState(p, gs)
+      ? { ...p, _mpEndTurn: true } : p), remMs);
     return () => {
       clearTimeout(mpTurnTimeoutRef.current);
       mpTurnTimeoutRef.current = null;
@@ -208,7 +220,7 @@ export function useMpTurnTimer({
       setMpTurnSec(null);
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isMultiplayer, gs?.phase, gs?.currentTurn, gs?._turnKey, gs?.gameOver, isMpCthDecisionPhase, isMpDecisionPhase, isTurnTimerSuspended, playTickSound]);
+  }, [isMultiplayer, gs?._mpMatchId, gs?.phase, gs?.currentTurn, gs?._turnKey, gs?.gameOver, isMpCthDecisionPhase, isMpDecisionPhase, isTurnTimerSuspended, playTickSound]);
 
   return mpTurnSec;
 }
@@ -219,11 +231,18 @@ export function useMpHuntRevealTimer({
   isLocalHuntTarget,
   me,
   playTickSound,
-  setGs,
+  onReveal,
 }) {
   const [mpHuntSec, setMpHuntSec] = useState(null);
   const mpHuntIntervalRef = useRef(null);
   const huntRevealTimerRef = useRef(null);
+  const onRevealRef = useRef(onReveal);
+  const meRef = useRef(me);
+
+  useEffect(() => {
+    onRevealRef.current = onReveal;
+    meRef.current = me;
+  }, [onReveal, me]);
 
   useEffect(() => {
     if (!isMultiplayer || !gs || gs.gameOver) return;
@@ -236,26 +255,18 @@ export function useMpHuntRevealTimer({
       playTickSound,
     });
     if (isLocalHuntTarget) {
-      const timeoutId = setTimeout(() => {
-        const hand = me?.hand || [];
+      const attemptReveal = () => {
+        huntRevealTimerRef.current = null;
+        const hand = (meRef.current?.hand || []).filter(canRevealForHunt);
         if (!hand.length) return;
         const rc = hand[0 | Math.random() * hand.length];
-        const L = [...gs.log, `(超时) ${me?.name || '该玩家'} 随机亮出 ${cardLogText(rc, { alwaysShowName: true })}`];
-        const huntRevealEvent = createHuntRevealEvent({
-          sourceIdx: gs.currentTurn ?? 0,
-          targetIdx: gs.abilityData?.huntTi ?? 0,
-          card: rc,
-          msgs: L.slice(gs.log.length),
-        });
-        setGs({
-          ...gs,
-          log: L,
-          phase: 'HUNT_CONFIRM',
-          abilityData: { ...gs.abilityData, revCard: rc },
-          ...(huntRevealEvent ? { _visualEvents: [huntRevealEvent] } : { _visualEvents: [] }),
-        });
-      }, 20000);
-      huntRevealTimerRef.current = timeoutId;
+        // A busy replay cannot accept a new transaction yet. Keep the expired
+        // deadline and retry through the same owned timer so cleanup cancels it.
+        if (onRevealRef.current?.(rc, { timedOut: true }) === false) {
+          huntRevealTimerRef.current = setTimeout(attemptReveal, 250);
+        }
+      };
+      huntRevealTimerRef.current = setTimeout(attemptReveal, 20000);
     }
     return () => {
       clearTimeout(huntRevealTimerRef.current);
@@ -264,7 +275,7 @@ export function useMpHuntRevealTimer({
       setMpHuntSec(null);
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gs?.phase, gs?.currentTurn, gs?.abilityData?.huntTi, isLocalHuntTarget, isMultiplayer]);
+  }, [gs?._mpMatchId, gs?.phase, gs?.currentTurn, gs?._turnKey, gs?.abilityData?.huntTi, gs?.abilityData?.huntPromptId, isLocalHuntTarget, isMultiplayer]);
 
   return mpHuntSec;
 }
@@ -295,17 +306,25 @@ export function useMpDecisionTimer({
       intervalRef: mpDecisionIntervalRef,
       playTickSound,
     });
-    timeoutRef.current = setTimeout(() => {
-      onTimeoutRef.current?.();
-    }, 20000);
+    let active = true;
+    const attemptTimeout = () => {
+      if (!active) return;
+      // An authoritative decision may still be waiting for its server deadline
+      // or a busy presentation. Keep one owned retry; cleanup cancels it.
+      if (onTimeoutRef.current?.() === false && active) {
+        timeoutRef.current = setTimeout(attemptTimeout, 250);
+      }
+    };
+    timeoutRef.current = setTimeout(attemptTimeout, 20000);
     return () => {
+      active = false;
       clearTimeout(timeoutRef.current);
       timeoutRef.current = null;
       clearInterval(intervalId);
       setMpDecisionSec(null);
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isMultiplayer, gs?.phase, gs?.currentTurn, gs?.gameOver, decisionKey, isLocalDecisionActive, playTickSound]);
+  }, [isMultiplayer, gs?._mpMatchId, gs?._turnKey, gs?.phase, gs?.currentTurn, gs?.gameOver, decisionKey, isLocalDecisionActive, playTickSound]);
 
   return mpDecisionSec;
 }

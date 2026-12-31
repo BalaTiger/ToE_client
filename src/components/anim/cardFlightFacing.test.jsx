@@ -1,10 +1,10 @@
 import React from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CardDrawFlight, CardFlipAnim } from './CardFlipAnim';
+import { CardFlipAnim } from './CardFlipAnim';
 import { CardTransferOverlay } from './MoveOverlays';
 import { MOVE_ANIMATION_STYLES } from './moveStyles';
-import { getPileCardAnchor, getPlayerHandCardAnchor, getRevealCardAnchor } from '../../utils/dom';
+import { getPileCardAnchor, getPlayerHandCardAnchor } from '../../utils/dom';
 
 const anchors = vi.hoisted(() => ({
   deck: { x: 240, y: 120, width: 100, tilt: 45, rotation: 8 },
@@ -17,7 +17,6 @@ vi.mock('../../utils/dom', async importOriginal => ({
   ...await importOriginal(),
   getPileCardAnchor: vi.fn(selector => selector === '[data-discard-pile]' ? anchors.discard : anchors.deck),
   getPlayerHandCardAnchor: vi.fn(() => anchors.hand),
-  getRevealCardAnchor: vi.fn(() => anchors.reveal),
 }));
 vi.mock('../../hooks/useWindowSize', () => ({
   useWindowSize: () => ({ w: window.innerWidth, h: window.innerHeight }),
@@ -34,21 +33,22 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('draw flight facing', () => {
-  it('turns a two-sided self draw more gently without ending fully face-on', () => {
-    const markup = renderToString(<CardDrawFlight card={card} targetPid={0} from={anchors.deck} to={anchors.reveal} />);
-    expect(markup).toContain('data-card-draw-flight="reveal-front"');
-    expect(markup).toContain('data-card-flight-side="back"');
-    expect(markup).toContain('data-card-flight-side="front"');
-    expect(markup).toContain('data-card-face-id="ordinary"');
-    expect(markup).toContain('cardDrawTurn 0.65s linear');
+  it('pulls a face-down draw toward the local hand, not straight to the reading position', () => {
+    const markup = renderToString(<CardFlipAnim card={card} targetPid={0} />);
+    expect(getPlayerHandCardAnchor).toHaveBeenCalledWith(0, card);
+    expect(markup).toContain('data-card-draw-flight="back"');
+    expect(markup).not.toContain('data-card-face-id');
     expect(markup).toContain('--from-tilt:45deg');
-    expect(markup).toContain('--to-tilt:18deg');
-    expect(MOVE_ANIMATION_STYLES).toMatch(/@keyframes cardDrawTurn\s*\{\s*from\s*\{\s*transform: rotateX\(-180deg\);\s*\}\s*to\s*\{\s*transform: rotateX\(-42deg\);/);
+    expect(markup).toContain('--to-tilt:26deg');
+    expect(markup).toContain('--to-rotation:-13deg');
+    expect(parseFloat(markup.match(/--ty:([.\d]+)px/)[1])).toBeGreaterThan(anchors.reveal.y - anchors.deck.y);
+    expect(MOVE_ANIMATION_STYLES).not.toContain('cardDrawTurn');
   });
 
   it.each([
     ['opponent', card, 1],
     ['inspection', inspection, 0],
+    ['god', { ...card, isGod: true, godKey: 'CTH' }, 0],
     ['hidden draw', hiddenDraw, 0],
   ])('keeps the %s draw flight on its back without rendering a face', (_, drawnCard, targetPid) => {
     const markup = renderToString(<CardFlipAnim card={drawnCard} targetPid={targetPid} travelOnly={drawnCard.hiddenDraw} />);
@@ -63,25 +63,33 @@ describe('draw flight facing', () => {
   it('uses the discard source for reversal draws and the hand destination for hidden gains', () => {
     renderToString(<CardFlipAnim card={card} targetPid={0} sourcePile="discard" />);
     expect(getPileCardAnchor).toHaveBeenCalledWith('[data-discard-pile]', expect.any(Object));
-    expect(getRevealCardAnchor).toHaveBeenCalled();
+    expect(getPlayerHandCardAnchor).toHaveBeenCalledWith(0, card);
     renderToString(<CardFlipAnim card={hiddenDraw} targetPid={0} travelOnly />);
     expect(getPlayerHandCardAnchor).toHaveBeenCalledWith(0, hiddenDraw);
   });
 
-  it('keeps the Blind Fish mask over the front during the self draw', () => {
-    const markup = renderToString(<CardFlipAnim card={{ ...card, blindZoneIdentity: true }} targetPid={0} />);
-    expect(markup).toContain('data-card-flight-side="front"');
+  it('keeps Blind Fish face down during travel and masked throughout the turn', () => {
+    const blind = { ...card, blindZoneIdentity: true };
+    expect(renderToString(<CardFlipAnim card={blind} targetPid={0} />)).not.toContain('data-card-face-id');
+    vi.spyOn(React, 'useState').mockReturnValueOnce([true, vi.fn()]);
+    const markup = renderToString(<CardFlipAnim card={blind} targetPid={0} />);
     expect(markup).toContain('blindFishScotomaDrift');
     expect(markup).toContain('mask-image:linear-gradient');
   });
 
-  it('starts the original rise and full spin after the self draw flight', () => {
+  it('starts the wrist turn at the same size, angle and offset as the back at pickup', () => {
+    const flight = renderToString(<CardFlipAnim card={card} targetPid={0} />);
     vi.spyOn(React, 'useState').mockReturnValueOnce([true, vi.fn()]);
     const markup = renderToString(<CardFlipAnim card={card} targetPid={0} />);
     expect(markup).toContain('data-card-reveal');
     expect(markup).toContain('data-card-face-id="ordinary"');
-    expect(markup).toContain('animation:cardRise 1.2s cubic-bezier(0.15,0,0.35,1) forwards');
-    expect(markup).toContain('animation:cardFlip 1.2s cubic-bezier(0.2,0,0.3,1) forwards');
+    expect(markup).toContain('animation:cardRise 1.2s both');
+    expect(markup).toContain('--pickup-pitch:26deg');
+    expect(markup).toContain('--pickup-roll:-13deg');
+    const y = parseFloat(flight.match(/--ty:([.\d]+)px/)[1]) + anchors.deck.y;
+    const width = parseFloat(flight.match(/width:([.\d]+)px/)[1]);
+    expect(parseFloat(markup.match(/--pickup-y:([.\d]+)px/)[1]) + 360).toBeCloseTo(y);
+    expect(parseFloat(markup.match(/--pickup-scale:([.\d]+)/)[1]) * 225).toBeCloseTo(width);
   });
 
   it.each([
@@ -94,6 +102,7 @@ describe('draw flight facing', () => {
     expect(markup).toContain(`data-card-face-id="${drawnCard.id}"`);
     expect(markup).toContain('animation:cardRise');
     expect(markup).toContain('animation:cardFlip');
+    expect(markup).toContain('transform:rotateY(180deg)');
   });
 
   it('ends hidden travel without mounting a central reveal', () => {
@@ -142,7 +151,7 @@ describe('retained reveal decisions', () => {
     expect(markup).toContain('data-card-reveal-settled="true"');
     expect(markup).toContain('data-card-reveal-options');
     expect(markup).toContain('transform:translateY(0)');
-    expect(markup).toContain('transform:rotateY(1080deg)');
+    expect(markup).toContain('transform:rotateY(0deg)');
     expect(markup).toContain('width:225px');
     expect(markup).not.toContain('animation:cardRise');
     expect(markup).not.toContain('animation:cardFlip');

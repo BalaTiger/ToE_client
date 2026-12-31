@@ -27,7 +27,7 @@ export function getStoredMultiplayerIdentity() {
 const RESERVED_ROLE_NAMES = new Set(['寻宝者', '追猎者', '邪祀者']);
 const RESERVED_ROLE_NAME_MESSAGE = '与游戏身份重复，请换一个名字';
 
-export function useMultiplayerLobby({ socketRef }) {
+export function useMultiplayerLobby({ socketRef, cancelConnection }) {
   const [playerUUID, setPlayerUUID] = useState(() => getStoredMultiplayerIdentity().uuid);
   const playerUUIDRef = useSyncedRef(playerUUID);
   const [identityToken, setIdentityToken] = useState(() => getStoredMultiplayerIdentity().identityToken);
@@ -37,6 +37,10 @@ export function useMultiplayerLobby({ socketRef }) {
   const [roomModal, setRoomModal] = useState(null);
   const roomModalRef = useSyncedRef(roomModal);
   const leavingRoomRef = useRef(false);
+  const roomExitSocketRef = useRef(null);
+  const pendingRoomExitRef = useRef(null);
+  const pendingRoomRequestRef = useRef(null);
+  const roomRequestSequenceRef = useRef(0);
   const [connErrModal, setConnErrModal] = useState(false);
   const [onlineOptionsModal, setOnlineOptionsModal] = useState(false);
   const [playerUsername, setPlayerUsername] = useState('');
@@ -69,11 +73,19 @@ export function useMultiplayerLobby({ socketRef }) {
     setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 4500);
   }, []);
 
-  function handleCreateRoom() {
-    if (!socketRef.current) return;
+  function requestRoom(event, roomId) {
+    const socket = socketRef.current;
+    if (!socket || multiLoading || pendingRoomRequestRef.current?.socket === socket) return false;
+    const roomRequestId = `${Date.now().toString(36)}-${++roomRequestSequenceRef.current}-${Math.random().toString(36).slice(2)}`;
+    pendingRoomRequestRef.current = { roomRequestId, socket };
     leavingRoomRef.current = false;
-    socketRef.current.emit('createRoom');
+    socket.emit(event, { ...(roomId ? { roomId } : {}), roomRequestId });
     setMultiLoading(true);
+    return true;
+  }
+
+  function handleCreateRoom() {
+    requestRoom('createRoom');
   }
 
   function handleJoinRoom() {
@@ -83,9 +95,7 @@ export function useMultiplayerLobby({ socketRef }) {
       addToast('请输入房间号');
       return;
     }
-    leavingRoomRef.current = false;
-    socketRef.current.emit('joinRoom', { roomId: rid });
-    setMultiLoading(true);
+    requestRoom('joinRoom', rid);
   }
 
   function handleSetReady(ready) {
@@ -94,7 +104,14 @@ export function useMultiplayerLobby({ socketRef }) {
   }
 
   function closeOnlineOptions() {
+    cancelConnection?.();
+    const request = pendingRoomRequestRef.current;
+    if (request) {
+      pendingRoomExitRef.current = { requestId: request.roomRequestId };
+      pendingRoomRequestRef.current = null;
+    }
     setOnlineOptionsModal(false);
+    setMultiLoading(false);
     if (renameCdTimerRef.current) {
       clearTimeout(renameCdTimerRef.current);
       renameCdTimerRef.current = null;
@@ -120,10 +137,7 @@ export function useMultiplayerLobby({ socketRef }) {
   }
 
   function handleJoinLobbyRoom(roomId) {
-    if (!socketRef.current) return;
-    leavingRoomRef.current = false;
-    socketRef.current.emit('joinRoom', { roomId });
-    setMultiLoading(true);
+    if (!requestRoom('joinRoom', roomId)) return;
     setLobbyModal(false);
   }
 
@@ -178,12 +192,21 @@ export function useMultiplayerLobby({ socketRef }) {
     socketRef.current.emit('randomUsername', { uuid: playerUUID });
   }
 
-  function closeRoomModal() {
+  function closeRoomModal({ retainExitIntent = false } = {}) {
+    cancelConnection?.();
+    const socket = socketRef.current;
+    if (socket && roomExitSocketRef.current === socket) return;
+    // Capture membership before clearing the modal; later calls must not
+    // disconnect this socket before the server acknowledges its room exit.
+    const roomId = roomModalRef.current?.roomId;
+    const matchExit = roomModalRef.current?.inGame && roomModalRef.current?.matchId
+      ? { abandonMatch: true, matchId: roomModalRef.current.matchId }
+      : {};
+    const exitIntent = retainExitIntent && roomId ? { roomId } : null;
+    if (exitIntent) pendingRoomExitRef.current = exitIntent;
     leavingRoomRef.current = true;
     setRoomModal(null);
     roomModalRef.current = null;
-    const socket = socketRef.current;
-    const roomId = roomModalRef.current?.roomId;
     if (!socket) return;
 
     const finishDisconnect = () => {
@@ -197,15 +220,21 @@ export function useMultiplayerLobby({ socketRef }) {
       return;
     }
 
+    roomExitSocketRef.current = socket;
     let settled = false;
     const finishOnce = () => {
       if (settled) return;
       settled = true;
+      if (roomExitSocketRef.current === socket) roomExitSocketRef.current = null;
       finishDisconnect();
     };
 
     const fallbackTimer = setTimeout(finishOnce, 1200);
-    socket.emit('leaveRoom', { uuid: playerUUID, roomId }, () => {
+    socket.emit('leaveRoom', { uuid: playerUUID, roomId, ...matchExit }, result => {
+      if (exitIntent && pendingRoomExitRef.current === exitIntent
+        && (result?.ok || result?.reason === 'room_in_game')) {
+        pendingRoomExitRef.current = null;
+      }
       clearTimeout(fallbackTimer);
       finishOnce();
     });
@@ -226,6 +255,8 @@ export function useMultiplayerLobby({ socketRef }) {
     setRoomModal,
     roomModalRef,
     leavingRoomRef,
+    pendingRoomExitRef,
+    pendingRoomRequestRef,
     connErrModal,
     setConnErrModal,
     onlineOptionsModal,

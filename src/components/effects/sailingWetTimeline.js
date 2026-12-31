@@ -1,4 +1,5 @@
 import coverageRegions from '../../constants/sailingWetRegions.json';
+import { SAILING_WAVE_MS, SAILING_WAVES } from '../../constants/theme';
 
 export const WET_REGIONS = ['main', 'early', 'tail'];
 const percent = n => `${(n * 100).toFixed(3)}%`;
@@ -33,14 +34,15 @@ export function createWetPlan(surface, paths, previousMask = '', random = Math.r
   const between = (low, high) => low + (high - low) * random();
   const available = paths.map((path, variant) => ({ path, variant })).filter(({ path }) => !previousMask.includes(path));
   const regions = WET_REGIONS.map(name => ({ name, frames: [], windows: [] }));
-  for (let wave = 0; wave < 3; wave++) {
+  for (let wave = 0; wave < SAILING_WAVES; wave++) {
     const { path, variant } = available.splice(Math.floor(random() * available.length), 1)[0];
     const base = coverageRegions.variants[variant][surface];
     // Small anchor jitter within the validated material; never move the image.
     const jitter = area => ({ ...area, x: area.x + between(-.008, .008), y: area.y + between(-.006, .006) });
     const areas = { early: jitter(base.early), tail: jitter(base.tail) };
     const images = masks(path, areas);
-    const start = wave * 920;
+    const start = wave * SAILING_WAVE_MS;
+    const anotherWave = wave < SAILING_WAVES - 1;
     const lag = surface === 'panel' ? 18.4 : 0;
     // A central pre-hit is likely, not mandatory; other waves can hit the
     // incoming edge or tail first instead of repeating a fixed spatial order.
@@ -52,7 +54,7 @@ export function createWetPlan(surface, paths, previousMask = '', random = Math.r
       const arrive = start + arrivals[index] + lag;
       const spread = index === 0 ? 184 : between(55, 90);
       const dryStart = arrive + spread + between(25, 55);
-      const dryEnd = wave < 2 ? start + (index === 0 ? between(840, 890) : index === 1 ? (prehit ? between(660, 715) : between(735, 775)) : between(780, 835))
+      const dryEnd = anotherWave ? start + (index === 0 ? between(840, 890) : index === 1 ? (prehit ? between(660, 715) : between(735, 775)) : between(780, 835))
         : dryStart + (index === 0 ? between(1400, 2200) : index === 1 ? between(300, 520) : between(680, 1050));
       const peak = index === 0 ? .8 : index === 1 ? between(.63, .74) : between(.68, .78);
       const maskImage = images[index];
@@ -66,7 +68,7 @@ export function createWetPlan(surface, paths, previousMask = '', random = Math.r
         entry(dryStart + (dryEnd - dryStart) * .45, peak * .66, ellipse(area, .72)),
         entry(dryEnd, 0, closedClip),
       );
-      if (wave < 2) region.frames.push(entry(start + 910, 0, closedClip));
+      if (anotherWave) region.frames.push(entry(start + SAILING_WAVE_MS - 10, 0, closedClip));
       region.windows.push({ start, arrive, dryStart, dryEnd, dryDuration: dryEnd - dryStart, closedClip });
     });
   }

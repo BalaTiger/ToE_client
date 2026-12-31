@@ -1,4 +1,6 @@
 import React from "react";
+import { ROLE_ART } from '../roleArt';
+import { RINFO } from '../../game/setup';
 import { OnlineOptionsDialog } from "./OnlineOptionsDialog";
 import { buildPublicUrl } from "../../utils/url";
 import { START_SCREEN_WIDTH, START_SCREEN_HEIGHT, getStartScreenScale, getStartScreenControlScale } from './startScreenGeometry';
@@ -32,6 +34,12 @@ export function StartScreen({
   renameCdActive,
   playerUsername,
   playerUsernameSpecial,
+  onResumeGame,
+  onTutorial,
+  onOpenGm,
+  gmEnabled,
+  onlineOptionsExtra,
+  onSpectateRoom,
 }) {
   const scale = getStartScreenScale(vw, vh);
   const startRules = [
@@ -40,17 +48,23 @@ export function StartScreen({
     '技能与休息每回合限用其一',
     '手牌上限 4 张，超出须弃牌',
   ];
-  const startRoles = [
-    { key: '寻宝者', goal: '集齐宝藏', icon: 'tr', art: 'treasure', accent: '#a2d4cc' },
-    { key: '追猎者', goal: '消灭所有非追猎者', icon: 'hu', art: 'hunter', accent: '#d6816a' },
-    { key: '邪祀者', goal: '复活邪神', icon: 'cu', art: 'cultist', accent: '#baa0d2' },
-  ];
   const sceneArt = name => ({ '--toe-start-scene': `image-set(url('${buildPublicUrl('/img/ui/start/' + name + '-v3-1x.webp')}') 1x, url('${buildPublicUrl('/img/ui/start/' + name + '-v3-2x.webp')}') 2x)` });
 
   return (
     <div className="toe-start-screen" style={{ '--toe-start-control-scale': getStartScreenControlScale(vw, vh) }} onClickCapture={handleUiSfxCapture}>
       <div className="toe-start-background" style={{ backgroundImage: "url('" + buildPublicUrl('/img/bg/bg_main.webp') + "')" }} />
       <div className="toe-start-shade" />
+      {(onOpenGm || onResumeGame) && <div className="toe-start-local">
+        {onResumeGame && <button className="toe-button toe-start-resume" onClick={onResumeGame}>继续单机</button>}
+        {onOpenGm && <button type="button" className="toe-button toe-start-gm" aria-label="GM 菜单" aria-haspopup="dialog"
+          data-enabled={gmEnabled} title={gmEnabled ? 'GM 菜单 · 已启用' : 'GM 菜单'} onClick={onOpenGm}>
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+            <path d="M2 7h5m5 0h10M2 17h10m5 0h5"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/>
+          </svg>
+          <span>GM<span className="toe-gm-label"> 菜单</span></span>
+        </button>}
+      </div>}
+      {onTutorial && <button className="toe-button toe-start-tutorial" onClick={onTutorial}>新手教学</button>}
       <div className="toe-start-stage" data-start-scale={scale} style={{
         width: START_SCREEN_WIDTH, height: START_SCREEN_HEIGHT,
         transform: 'translate(-50%, -50%) scale(' + scale + ')',
@@ -75,12 +89,12 @@ export function StartScreen({
 
         <div className="toe-start-overview">
           <div className="toe-start-roles">
-            {startRoles.map(role => (
-              <div key={role.key} className="toe-start-role toe-start-art-panel" style={{ ...sceneArt('role-' + role.art), '--toe-role-accent': role.accent }}>
+            {Object.entries(ROLE_ART).map(([name, role]) => (
+              <div key={name} className="toe-start-role toe-start-art-panel" style={{ ...sceneArt('role-' + role.art), '--toe-role-accent': role.accent }}>
                 <img className="toe-start-role-icon" src={buildPublicUrl('/img/logo/logo_' + role.icon + '-no-bg.webp')} alt="" />
                 <div className="toe-start-role-copy">
-                  <div className="toe-start-role-name">{role.key}</div>
-                  <div className="toe-start-role-goal">{role.goal}</div>
+                  <div className="toe-start-role-name">{name}</div>
+                  <div className="toe-start-role-goal">{RINFO[name].goal}</div>
                 </div>
               </div>
             ))}
@@ -160,7 +174,7 @@ export function StartScreen({
       </div>
 
       <OnlineOptionsDialog open={onlineOptionsModal} onClose={closeOnlineOptions}
-        multiLoading={multiLoading} handleCreateRoom={handleCreateRoom} handleOpenLobby={handleOpenLobby} joinRoomInput={joinRoomInput} setJoinRoomInput={setJoinRoomInput} handleJoinRoom={handleJoinRoom} renameInputVisible={renameInputVisible} renameInput={renameInput} setRenameInput={setRenameInput} handleRename={handleRename} handleRandomUsername={handleRandomUsername} setRenameInputVisible={setRenameInputVisible} renameCdActive={renameCdActive} playerUsername={playerUsername} playerUsernameSpecial={playerUsernameSpecial} />
+        multiLoading={multiLoading} handleCreateRoom={handleCreateRoom} handleOpenLobby={handleOpenLobby} joinRoomInput={joinRoomInput} setJoinRoomInput={setJoinRoomInput} handleJoinRoom={handleJoinRoom} renameInputVisible={renameInputVisible} renameInput={renameInput} setRenameInput={setRenameInput} handleRename={handleRename} handleRandomUsername={handleRandomUsername} setRenameInputVisible={setRenameInputVisible} renameCdActive={renameCdActive} playerUsername={playerUsername} playerUsernameSpecial={playerUsernameSpecial} onSpectateRoom={onSpectateRoom}>{onlineOptionsExtra}</OnlineOptionsDialog>
     </div>
   );
 }

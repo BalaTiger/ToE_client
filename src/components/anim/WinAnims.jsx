@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
-import { RINFO } from '../../game';
+import { RINFO } from '../../game/setup';
+import { ROLE_ART } from '../roleArt';
+import './story-scenes.css';
 import { buildPublicUrl } from '../../utils/url';
 import { CardFaceImage } from '../cards/CardFaceImage';
 import { CARD_FACE_RATIO } from '../cards/CardFaceAssets';
@@ -9,106 +11,42 @@ import { CARD_FLIGHT_POSE, getCardFlightStyle } from './cardSizing';
 
 const TREASURE_FLIGHT_STYLES = `
   @keyframes treasureCardAssemble {
-    0%   { transform: translate(calc(var(--tx,0px) * -1), calc(var(--ty,0px) * -1)) ${CARD_FLIGHT_POSE.from}; opacity: 0; }
-    55%  { transform: translate(calc(var(--tx,0px) * -.45), calc(var(--ty,0px) * -.45)) ${CARD_FLIGHT_POSE.mid}; opacity: 1; }
-    100% { transform: translate(0,0) ${CARD_FLIGHT_POSE.to}; opacity: 1; }
+    0%   { translate: calc(var(--tx,0px) * -1) calc(var(--ty,0px) * -1); transform: translateY(0) ${CARD_FLIGHT_POSE.from}; opacity: 0; }
+    55%  { transform: translateY(-14px) ${CARD_FLIGHT_POSE.mid}; opacity: 1; }
+    100% { translate: 0 0; transform: translateY(0) ${CARD_FLIGHT_POSE.to}; opacity: 1; }
   }
 `;
 
-function GodResurrectionAnim({onDone}){
-  const [textPhase, setTextPhase] = useState(0); // 0: black, 1: transitioning, 2: red with blood
-  useEffect(()=>{
-    // 文字动画时序：0.5秒后开始从黑变红，2秒后显示滴血效果
-    const textTimer1 = setTimeout(() => setTextPhase(1), 500);
-    const textTimer2 = setTimeout(() => setTextPhase(2), 2000);
-    // 视频播放完成后自动调用onDone
-    const videoElement=document.getElementById('god-resurrection-video');
-    if(videoElement){
-      videoElement.onended=()=>{
-        onDone&&onDone();
-      };
-      // 8秒后如果视频还没结束，强制调用onDone（给视频足够播放时间）
-      const timeoutId=setTimeout(()=>{
-        onDone&&onDone();
-      },8000);
-      return()=>{
-        clearTimeout(timeoutId);
-        clearTimeout(textTimer1);
-        clearTimeout(textTimer2);
-      };
-    }
-  },[onDone]);
-  // 文字颜色根据阶段变化
-  const getTitleColor = () => {
-    if (textPhase === 0) return '#1a0a0a';
-    if (textPhase === 1) return '#5a1a1a';
-    return '#c01030';
-  };
-  const getSubtitleColor = () => {
-    if (textPhase === 0) return '#0a0505';
-    if (textPhase === 1) return '#3a1010';
-    return '#e03050';
-  };
-  return(
-    <div className="toe-win-scene" style={{position:'fixed',inset:0,zIndex:4000,display:'flex',flexDirection:'column',
-      alignItems:'center',justifyContent:'center',
-      background:'rgba(0,0,0,0.95)',
-      backdropFilter:'blur(2px)',
-      animation:'animFadeIn 0.35s ease-out'}}>
-      {/* 视频背景 */}
-      <div style={{position:'absolute',inset:0,display:'flex',alignItems:'center',justifyContent:'center',overflow:'hidden'}}>
-        <video
-          id="god-resurrection-video"
-          src={buildPublicUrl('/videos/ancient_god_tentacles.mp4')}
-          autoPlay
-          muted
-          playsInline
-          style={{
-            width:'100vw',
-            height:'100vh',
-            objectFit:'cover',
-            filter:'brightness(0.7) contrast(1.2)'
-          }}
-        />
-      </div>
-      {/* 文字叠加 */}
-      <div style={{position:'relative',zIndex:1,textAlign:'center',animation:'animFadeIn 0.5s 0.1s both'}}>
-        <div
-          className={textPhase === 2 ? 'blood-drip-text' : ''}
-          style={{
-            fontFamily:"var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)",
-            fontSize:48,
-            fontWeight:700,
-            letterSpacing:4,
-            color:getTitleColor(),
-            textShadow:textPhase === 2 ? '0 0 40px #b0306088, 0 4px 8px rgba(0,0,0,0.8)' : '0 0 40px #b0306088',
-            marginBottom:16,
-            animation:'animPop 0.8s ease-out',
-            transition:'color 1.5s ease-in-out, text-shadow 0.5s ease',
-            position:'relative'
-          }}
-        >
-          ✦ 邪神复活 ✦
-          {textPhase === 2 && (
-            <>
-              <span className="blood-drop" style={{left:'20%'}} />
-              <span className="blood-drop" style={{left:'50%', animationDelay:'0.3s'}} />
-              <span className="blood-drop" style={{left:'80%', animationDelay:'0.6s'}} />
-            </>
-          )}
-        </div>
-        <div style={{
-          fontFamily:"var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)",
-          fontStyle:'normal',
-          color:getSubtitleColor(),
-          fontSize:20,
-          letterSpacing:1,
-          textShadow:'0 0 20px #d0609066',
-          animation:'animFadeIn 1s 0.5s both',
-          transition:'color 1.5s ease-in-out'
-        }}>
-          邪祀者的献祭唤醒了古神！
-        </div>
+// Both media completion and the fallback clock can close a scene. Only the
+// first should advance playback, even if the parent changes its callback.
+function useSceneCompletion(onDone, duration) {
+  const callback = useRef(onDone);
+  const completed = useRef(false);
+  useLayoutEffect(() => { callback.current = onDone; }, [onDone]);
+  const finish = React.useCallback(() => {
+    if (completed.current) return;
+    completed.current = true;
+    callback.current?.();
+  }, []);
+  useEffect(() => {
+    const timer = setTimeout(finish, duration);
+    return () => clearTimeout(timer);
+  }, [finish, duration]);
+  return finish;
+}
+
+function GodResurrectionAnim({ onDone }) {
+  const finish = useSceneCompletion(onDone, 8000);
+  return (
+    <div className="toe-story-scene toe-resurrection">
+      <video
+        id="god-resurrection-video"
+        src={buildPublicUrl('/videos/ancient_god_tentacles.mp4')}
+        autoPlay muted playsInline onEnded={finish}
+      />
+      <div className="toe-resurrection-caption">
+        <strong>邪神复活</strong>
+        <div>邪祀者的献祭唤醒了古神</div>
       </div>
     </div>
   );
@@ -343,59 +281,21 @@ function TreasureMapAnim({hand,onConfirm,confirmCountdownSec=null,waitingLabel=n
   );
 }
 
-// ── Role Reveal Animation (slot-machine, shown at every game start) ──────────
-function RoleRevealAnim({role,onDone}){
-  const [offset,setOffset]=useState(0);
-  const onDoneRef=useRef(onDone);
-  const ITEM_H=46, BEFORE=9;
-  const ROLES_CYCLE=['寻宝者','追猎者','邪祀者','邪祀者','寻宝者','追猎者','寻宝者','邪祀者','追猎者'];
-  const items=[...ROLES_CYCLE.slice(0,BEFORE),role];
-  const ri=RINFO[role];
-  useEffect(()=>{
-    onDoneRef.current=onDone;
-  },[onDone]);
-  useEffect(()=>{
-    const t1=setTimeout(()=>setOffset(-(BEFORE*ITEM_H)),120);
-    const t2=setTimeout(()=>onDoneRef.current&&onDoneRef.current(),2500);
-    return()=>{clearTimeout(t1);clearTimeout(t2);};
-  },[]);
-  return(
-    <div className="toe-win-scene" style={{position:'fixed',inset:0,zIndex:3000,backgroundColor:'#060b0a',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',animation:'animFadeIn 0.3s ease-out'}}>
-      <div style={{position:'absolute',inset:0,background:'radial-gradient(ellipse at center,transparent 35%,#000000bb 100%)',pointerEvents:'none'}}/>
-      <div className="toe-role-reveal" style={{position:'relative',zIndex:1,textAlign:'center'}}>
-        {/* Line 1 */}
-        <div style={{fontFamily:"var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)",fontSize:26,fontWeight:700,letterSpacing:6,color:'#c8a96e',marginBottom:22,textShadow:'0 0 40px #c8a96e55',animation:'animFadeIn 0.5s 0.15s both'}}>
-          探索开始
-        </div>
-        <div style={{width:180,height:1,background:'linear-gradient(90deg,transparent,#5a4020,transparent)',margin:'0 auto 26px',animation:'animFadeIn 0.5s 0.3s both'}}/>
-        {/* Line 2: label + slot */}
-        <div style={{display:'flex',alignItems:'center',justifyContent:'center',gap:10,animation:'animFadeIn 0.5s 0.4s both'}}>
-          <span style={{fontFamily:"var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)",fontStyle:'normal',color:'#b89858',fontSize:14,whiteSpace:'nowrap'}}>
-            你本局的身份：
-          </span>
-          {/* Slot window */}
-          <div style={{overflow:'hidden',height:ITEM_H,minWidth:108,padding:'0 10px',display:'flex',alignItems:'flex-start'}}>
-            <div style={{
-              transform:`translateY(${offset}px)`,
-              transition:offset===0?'none':`transform 2.0s cubic-bezier(0.04,0.0,0.1,1.0)`,
-              willChange:'transform',
-            }}>
-              {items.map((r,i)=>{
-                const rr=RINFO[r];
-                const isTarget=i===BEFORE;
-                return(
-                  <div key={i} style={{height:ITEM_H,display:'flex',alignItems:'center',justifyContent:'center',gap:5,fontFamily:"var(--toe-ui-font, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif)",fontWeight:700,fontSize:15,letterSpacing:1,color:isTarget?ri.col:'#3a2810',textShadow:isTarget?`0 0 18px ${ri.col}99`:'none'}}>
-                    <span>{rr.icon}</span><span>{r}</span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
+function RoleRevealAnim({ role, onDone }) {
+  useSceneCompletion(onDone, 2500);
+  const art = ROLE_ART[role];
+  return (
+    <div className="toe-story-scene toe-opening" style={{ '--role-color': art?.accent }}>
+      {art && <img className="toe-opening-art" alt=""
+        src={buildPublicUrl('/img/ui/start/role-' + art.art + '-v3-2x.webp')} />}
+      <div className="toe-role-reveal" role="status">
+        <div className="toe-opening-kicker">探索开始</div>
+        {art && <img alt="" src={buildPublicUrl('/img/logo/logo_' + art.icon + '-no-bg.webp')} />}
+        <strong>{role}</strong>
+        <div className="toe-opening-goal">{RINFO[role]?.goal}</div>
       </div>
     </div>
   );
 }
-
 
 export { GodResurrectionAnim, TreasureMapAnim, RoleRevealAnim };

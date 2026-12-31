@@ -138,34 +138,73 @@
   pointer-events: none;
 }
 .toe-stat-value { font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px #000; }
-.toe-role-selection { width: min(540px,92vw); max-height: calc(100dvh - 48px); overflow-y: auto; overscroll-behavior: contain; padding: 28px 26px; }
-.toe-role-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
-.toe-battle-role-choice { --toe-option-accent: var(--toe-role-accent); }
-.toe-battle-role-choice:hover, .toe-battle-role-choice:focus-visible { border-color: var(--toe-role-accent) !important; }
-.toe-battle-role-choice:focus-visible { outline: 2px solid var(--toe-role-accent); outline-offset: 3px; }
-.toe-battle-role-choice small { color: #c2b494; }
+.toe-role-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(#050808b8, #040706f0), var(--role-backdrop) center / cover;
+  font-family: var(--toe-ui-font, 'Noto Serif SC', SimSun, serif);
+}
+.toe-role-selection {
+  width: min(890px, 94vw);
+  padding: 12px;
+  text-align: center;
+  max-height: 100dvh;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.toe-role-selection h2 { color: #e3d3b3; font-size: clamp(20px, 4vmin, 34px); letter-spacing: .15em; margin: 0 0 clamp(16px, 5vh, 46px); }
+.toe-role-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(10px, 2vw, 22px); }
+.toe-role-selection button { font-family: inherit; cursor: pointer; }
+.toe-role-options .toe-battle-role-choice {
+  display: grid;
+  align-content: end;
+  justify-items: center;
+  gap: clamp(6px, 1.6vh, 14px);
+  padding: 12px 6px clamp(14px, 4.5vh, 36px);
+  min-height: clamp(144px, 36vh, 314px);
+  background: linear-gradient(transparent, #060f0ded 78%), var(--role-scene) 74% center / cover;
+  border: 1px solid #9481605e;
+  color: var(--toe-role-accent);
+  text-shadow: 0 2px 8px #000;
+  transition: border-color .18s, filter .18s;
+}
+.toe-role-options .toe-battle-role-choice img { width: clamp(36px, 8vh, 70px); height: auto; filter: drop-shadow(0 2px 6px #000); }
+.toe-role-options .toe-battle-role-choice strong { font-size: clamp(18px, 3.2vmin, 28px); letter-spacing: .12em; }
+.toe-role-options .toe-battle-role-choice small { font-size: clamp(13px, 1.9vmin, 16px); color: #d1c5ad; }
+.toe-role-options .toe-battle-role-choice:is(:hover, :focus-visible) { border-color: var(--toe-role-accent); filter: brightness(1.23); }
+.toe-role-selection button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.toe-role-actions { position: relative; display: flex; justify-content: center; margin-top: clamp(14px, 4vh, 35px); }
+.toe-role-actions button { padding: 10px 16px; font-size: 16px; letter-spacing: 2px; color: #bcaf99; background: transparent; border: 1px solid transparent; }
+.toe-role-actions button:not(.toe-role-random) { position: absolute; left: 0; }
+.toe-role-actions .toe-role-random { background: #101615; color: #d4be93; border-color: #806e4c; padding-inline: clamp(12px, 4vw, 48px); }
+.toe-role-actions button:is(:hover, :focus-visible) { color: #fff0cf; background: #24251d; }
+@media (max-width: 580px) {
+  .toe-role-options { grid-template-columns: auto; }
+  .toe-role-options .toe-battle-role-choice {
+    grid-template-columns: 22% 1fr;
+    justify-items: start;
+    align-content: center;
+    min-height: clamp(86px, 17vh, 130px);
+    padding: 8px;
+    text-align: left;
+    background: linear-gradient(90deg, #050c0bda 40%, #050c0b47), var(--role-scene) right center / cover;
+  }
+  .toe-role-options .toe-battle-role-choice img { grid-row: span 2; place-self: center; width: 42px; max-width: 100%; }
+  .toe-role-actions button:not(.toe-role-random) { padding-inline: 4px; }
+}
 .toe-discard-gallery { border: 1px solid var(--toe-line, #796749); padding: 22px; box-sizing: border-box; }
 .toe-emoji-picker { background-image: linear-gradient(rgba(8, 14, 13, .88), rgba(8, 14, 13, .94)), var(--toe-ui-surface-image, none); }
 .toe-blind-draw { background-image: radial-gradient(ellipse at center, rgba(8, 22, 21, .45), rgba(2, 6, 6, .6)), var(--toe-ui-surface-image, none); background-size: cover; }
 .toe-blind-draw-title { border-top: 1px solid #6d614a; border-bottom: 1px solid #6d614a; padding: 14px 24px; }
-.toe-dice-scene { background-image: radial-gradient(ellipse at center, rgba(31, 35, 27, .36), rgba(2, 6, 6, .84)), var(--toe-ui-surface-image, none); background-size: cover; }
-.toe-dice-label { color: #d3c39f !important; font-size: 14px !important; border-bottom: 1px solid #62573f; padding: 0 20px 14px; text-align: center; }
-.toe-dice-tray { padding: 24px 36px; border: 1px solid #655c45; background: radial-gradient(ellipse at center, rgba(39, 46, 39, .5), rgba(3, 10, 10, .8)); box-shadow: inset 0 0 0 5px #090e0d, inset 0 0 0 6px #403e2f, 0 12px 40px #0009; }
-.toe-dice-result { min-width: min(380px, 84vw); padding: 14px 18px; border-top: 1px solid #655c45; }
-.toe-turn-title { border-top: 1px solid currentColor; border-bottom: 1px solid currentColor; padding: .24em 1.2em .3em; }
 .toe-win-scene { background-image: radial-gradient(ellipse at center, transparent 10%, rgba(2, 6, 6, .6)), var(--toe-ui-surface-image, none); background-size: cover; }
 .toe-treasure-map { background-image: linear-gradient(145deg, rgba(83, 75, 47, .8), rgba(25, 28, 21, .9)), var(--toe-ui-surface-image, none) !important; }
-.toe-role-reveal { padding: 32px 44px; border-top: 1px solid #75674c; border-bottom: 1px solid #75674c; background: rgba(6, 12, 11, .82); }
-
-@media (min-width: 580px) and (max-height: 580px) {
-  .toe-role-selection { width: min(840px,92vw); padding: 20px; }
-  .toe-role-options { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 10px; }
-}
 
 @media (max-width: 580px) {
-  .toe-dice-tray { padding: 18px 28px; }
   .toe-discard-gallery { padding: 16px 10px; }
-  .toe-role-reveal { padding: 24px 18px; }
 }
 
 .toe-turn-actions:empty { display: none; }
